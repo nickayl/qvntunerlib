@@ -13,24 +13,27 @@ namespace qvn::host {
 namespace {
 
 constexpr std::string_view marker = "qvntuner condition ";
+constexpr std::string_view release = "qvntuner@" QVN_VERSION "+" QVN_SOURCE_COMMIT;
+constexpr std::string_view environment = std::string_view(QVN_SOURCE_COMMIT) == "dev" ? "development" : "production";
+
+bool valid_site(std::string_view site)
+{
+    return !site.empty() && site.size() <= 128 && std::ranges::all_of(site, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '_' || c == '.' || c == '-' || c == ':';
+    });
+}
 
 std::string condition(std::string_view site)
 {
-    // Never expose a source path or rendered message.
-    std::uint64_t hash = 14695981039346656037ull;
-    for (const auto character : site) {
-        hash ^= static_cast<unsigned char>(character);
-        hash *= 1099511628211ull;
-    }
-    return std::format("{}{:016x}", marker, hash);
+    return std::format("{}{}", marker, valid_site(site) ? site : "unlocated");
 }
 
 bool approved_body(sentry_value_t value)
 {
     if (sentry_value_get_type(value) != SENTRY_VALUE_TYPE_STRING) { return false; }
     const std::string_view body(sentry_value_as_string(value));
-    return body.size() == marker.size() + 16 && body.starts_with(marker)
-        && std::ranges::all_of(body.substr(marker.size()), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+    return body.starts_with(marker) && valid_site(body.substr(marker.size()));
 }
 
 void retain(sentry_value_t to, sentry_value_t from, const char* key)
@@ -48,6 +51,8 @@ sentry_value_t before_event(sentry_value_t event, sentry_hint_t*, void*)
     for (const char* key : {"event_id", "timestamp"}) { retain(clean, event, key); }
     sentry_value_set_by_key(clean, "platform", sentry_value_new_string("native"));
     sentry_value_set_by_key(clean, "level", sentry_value_new_string("error"));
+    sentry_value_set_by_key(clean, "release", sentry_value_new_string_n(release.data(), release.size()));
+    sentry_value_set_by_key(clean, "environment", sentry_value_new_string_n(environment.data(), environment.size()));
     sentry_value_set_by_key(clean, "logger", sentry_value_new_string("qvntuner"));
     auto clean_message = sentry_value_new_object();
     sentry_value_set_by_key(clean_message, "formatted", sentry_value_incref(body));
@@ -77,7 +82,14 @@ sentry_value_t before_log(sentry_value_t log, void*)
         hex[at * 2 + 1] = digits[byte & 0xf];
     }
     sentry_value_set_by_key(clean, "trace_id", sentry_value_new_string_n(hex.data(), hex.size()));
-    sentry_value_set_by_key(clean, "attributes", sentry_value_new_object());
+    auto attributes = sentry_value_new_object();
+    for (const auto& [key, contents] : {std::pair{"sentry.release", release}, std::pair{"sentry.environment", environment}}) {
+        auto attribute = sentry_value_new_object();
+        sentry_value_set_by_key(attribute, "type", sentry_value_new_string("string"));
+        sentry_value_set_by_key(attribute, "value", sentry_value_new_string_n(contents.data(), contents.size()));
+        sentry_value_set_by_key(attributes, key, attribute);
+    }
+    sentry_value_set_by_key(clean, "attributes", attributes);
     sentry_value_decref(log);
     return clean;
 }

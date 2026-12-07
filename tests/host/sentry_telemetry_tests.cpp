@@ -50,6 +50,9 @@ TEST_CASE("Actual SDK log and event envelopes contain only sanitized condition I
     {
         auto telemetry = qvn::host::SentryTelemetry::open("https://public@example.invalid/1", folder, true, transport);
         REQUIRE(telemetry.has_value());
+        (*telemetry)->report(qvn::application::TelemetryLevel::warning, "path/PRIVATE_SITE_FIXTURE", "private payload");
+        (*telemetry)->report(qvn::application::TelemetryLevel::error, "PRIVATE SITE FIXTURE", "private payload");
+        (*telemetry)->report(qvn::application::TelemetryLevel::warning, std::string(300, 'q'), "private payload");
         auto user = sentry_value_new_object();
         sentry_value_set_by_key(user, "username", sentry_value_new_string("PRIVATE_USER_FIXTURE"));
         sentry_set_user(user);
@@ -73,7 +76,12 @@ TEST_CASE("Actual SDK log and event envelopes contain only sanitized condition I
     CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("\"type\":\"log\""));
     CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("\"type\":\"event\""));
     CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("qvntuner condition "));
-    for (const std::string_view forbidden : {"PRIVATE_USER_FIXTURE", "PRIVATE_HOST_FIXTURE", "PRIVATE_LEASE_FIXTURE", "PRIVATE_TOKEN_FIXTURE", "PRIVATE_INFO_FIXTURE", "C:/Users", "/private/file/path", "fixture.cpp", "minidump", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"}) {
+    CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("qvntuner condition fixture.cpp:14"));
+    CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("qvntuner condition fixture.cpp:15"));
+    CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("qvntuner condition unlocated"));
+    CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("qvntuner@0.1.0+"));
+    CHECK_THAT(captured.bytes, Catch::Matchers::ContainsSubstring("environment"));
+    for (const std::string_view forbidden : {"PRIVATE_USER_FIXTURE", "PRIVATE_HOST_FIXTURE", "PRIVATE_LEASE_FIXTURE", "PRIVATE_TOKEN_FIXTURE", "PRIVATE_INFO_FIXTURE", "PRIVATE_SITE_FIXTURE", "PRIVATE SITE FIXTURE", "C:/Users", "/private/file/path", "minidump", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "qqqqqqqqqqqqqqqqqqqq"}) {
         INFO(forbidden);
         CHECK(captured.bytes.find(forbidden) == std::string::npos);
     }
