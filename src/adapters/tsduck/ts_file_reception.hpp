@@ -74,7 +74,10 @@ private:
 /// @brief Lists the one tuner a recording stands for.
 class TsFileInventory final : public application::DeviceInventory {
 public:
-    [[nodiscard]] std::vector<application::TunerDevice> list() const override { return {{"Emulated tuner", "recording", {}}}; }
+    [[nodiscard]] std::expected<std::vector<application::TunerDevice>, application::TunerError> list() const override
+    {
+        return std::vector<application::TunerDevice>{{"Emulated tuner", "recording", {}}};
+    }
 };
 
 } // namespace qvn::adapters

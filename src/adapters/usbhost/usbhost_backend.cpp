@@ -11,11 +11,11 @@ class UsbHostInventory final : public application::DeviceInventory {
 public:
     explicit UsbHostInventory(application::BackendRequest request) : request_(std::move(request)) {}
 
-    std::vector<application::TunerDevice> list() const override
+    std::expected<std::vector<application::TunerDevice>, application::TunerError> list() const override
     {
         UsbHostSession session(request_.source, 0, request_.lock_wait);
         if (auto device = session.device()) {
-            return {*device};
+            return std::vector<application::TunerDevice>{*device};
         }
         return {};
     }

@@ -110,9 +110,15 @@ void NativeApiFrontend::mount(httplib::Server& server)
     });
     server.Get("/api/v1/devices", [this](const httplib::Request&, httplib::Response& response) {
         const auto devices = devices_.list();
-        SPDLOG_LOGGER_DEBUG(&log(), "{} tuners were listed.", devices.size());
+        if (!devices) {
+            SPDLOG_LOGGER_WARN(&log(), "Tuner inventory failed: {}.", application::code_of(devices.error()));
+            response.status = httplib::StatusCode::ServiceUnavailable_503;
+            response.set_content(std::format(R"({{"code":{}}})", JsonText().quoted(application::code_of(devices.error()))), json);
+            return;
+        }
+        SPDLOG_LOGGER_DEBUG(&log(), "{} tuners were listed.", devices->size());
         std::string document = "[";
-        for (const application::TunerDevice& device : devices) {
+        for (const application::TunerDevice& device : *devices) {
             if (document.size() > 1) {
                 document += ',';
             }

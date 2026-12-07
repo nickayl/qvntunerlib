@@ -52,7 +52,7 @@ public:
 
 class FixedDevices final : public qvn::application::DeviceInventory {
 public:
-    std::vector<qvn::application::TunerDevice> list() const override { return present; }
+    std::expected<std::vector<qvn::application::TunerDevice>, qvn::application::TunerError> list() const override { return present; }
 
     std::vector<qvn::application::TunerDevice> present;
 };

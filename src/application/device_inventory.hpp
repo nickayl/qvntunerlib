@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <vector>
+#include "application/tuner.hpp"
 
 namespace qvn::application {
 
@@ -27,8 +29,8 @@ public:
     virtual ~DeviceInventory() = default;
 
     /// @brief Gets the tuners present now.
-    /// @return The tuners in the order the machine numbers them; empty when there are none or they cannot be listed.
-    [[nodiscard]] virtual std::vector<TunerDevice> list() const = 0;
+    /// @return The ordered tuners, or the reason they could not be listed.
+    [[nodiscard]] virtual std::expected<std::vector<TunerDevice>, TunerError> list() const = 0;
 };
 
 } // namespace qvn::application

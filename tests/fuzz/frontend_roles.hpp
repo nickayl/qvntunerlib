@@ -44,7 +44,7 @@ public:
 
 class Devices final : public application::DeviceInventory {
 public:
-    std::vector<application::TunerDevice> list() const override { return {{"Fake", "", {"DVB-T"}}}; }
+    std::expected<std::vector<application::TunerDevice>, application::TunerError> list() const override { return std::vector<application::TunerDevice>{{"Fake", "", {"DVB-T"}}}; }
 };
 
 class Packet final : public application::ChannelStream {

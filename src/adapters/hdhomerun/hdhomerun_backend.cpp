@@ -13,7 +13,7 @@ class HdHomeRunInventory final : public application::DeviceInventory {
 public:
     explicit HdHomeRunInventory(std::string source) : source_(std::move(source)) {}
 
-    [[nodiscard]] std::vector<application::TunerDevice> list() const override
+    [[nodiscard]] std::expected<std::vector<application::TunerDevice>, application::TunerError> list() const override
     {
         const auto count = HdHomeRunSession::count(source_);
         std::vector<application::TunerDevice> devices;

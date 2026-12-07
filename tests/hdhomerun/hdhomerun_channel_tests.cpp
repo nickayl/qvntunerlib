@@ -22,7 +22,9 @@ TEST_CASE("An HDHomeRun carrier cannot silently discard a satellite polarisation
 TEST_CASE("An invalid HDHomeRun source is not treated as a discovered device")
 {
     adapters::HdHomeRunBackend backend(application::BackendRequest{std::string(64, 'x')});
-    CHECK(backend.inventory()->list().empty());
+    const auto devices = backend.inventory()->list();
+    REQUIRE(devices);
+    CHECK(devices->empty());
     auto tuner = backend.tuner(0);
     const auto carrier = domain::AtscMultiplex(*domain::Frequency::from_hertz(546'000'000));
     CHECK(tuner->tune(carrier).error() == application::TunerError::failed);

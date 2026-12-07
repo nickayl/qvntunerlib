@@ -238,7 +238,7 @@ class InventoryProxy final : public DeviceInventory {
 public:
     explicit InventoryProxy(bool file) : file_(file) {}
 
-    std::vector<TunerDevice> list() const override
+    std::expected<std::vector<TunerDevice>, TunerError> list() const override
     {
         CallbackOutput<std::vector<TunerDevice>> output{};
         const auto status = bridge().inventory(file_ ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE, &output,
@@ -255,7 +255,11 @@ public:
                     out.value.push_back(std::move(device));
                 } catch (...) { out.failed = true; }
             });
-        return status == QVN_TD_OK && !output.failed ? std::move(output.value) : std::vector<TunerDevice>{};
+        if (status != QVN_TD_OK || output.failed) {
+            SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck inventory could not be read: {}.", bridge().diagnostic());
+            return std::unexpected(output.failed ? TunerError::failed : error_of(status));
+        }
+        return std::move(output.value);
     }
 private:
     bool file_;

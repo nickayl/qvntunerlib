@@ -42,7 +42,7 @@ public:
 };
 class Devices final : public DeviceInventory {
 public:
-    std::vector<TunerDevice> list() const override { return {}; }
+    std::expected<std::vector<TunerDevice>, qvn::application::TunerError> list() const override { return {}; }
 };
 class Packet final : public ChannelStream {
 public:

@@ -305,7 +305,8 @@ int32_t QVN_TD_CALL qvn_td_inventory(int32_t source_kind, void* context, qvn_td_
     return call([&]() -> int32_t {
         if (!callback || (source_kind != QVN_TD_SOURCE_DEVICE && source_kind != QVN_TD_SOURCE_RECORDING)) { throw std::invalid_argument("inventory request"); }
         const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(bridge_composition.platform).list();
-        for (const auto& device : listed) {
+        if (!listed) { create_error.set("tuner.inventory_failed"); return status(listed.error()); }
+        for (const auto& device : *listed) {
             std::vector<qvn_td_text> systems;
             for (const auto& system : device.systems) { systems.push_back(text(system)); }
             callback(context, text(device.name), text(device.detail), systems.data(), systems.size(),

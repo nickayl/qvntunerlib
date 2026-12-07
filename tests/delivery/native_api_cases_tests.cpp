@@ -40,9 +40,14 @@ public:
 
 class ListedDevices final : public DeviceInventory {
 public:
-    std::vector<TunerDevice> list() const override { return present; }
+    std::expected<std::vector<TunerDevice>, qvn::application::TunerError> list() const override
+    {
+        if (failure) { return std::unexpected(*failure); }
+        return present;
+    }
 
     std::vector<TunerDevice> present;
+    std::optional<TunerError> failure;
 };
 
 class ScriptedScans final : public ScanControl {
@@ -134,6 +139,17 @@ TEST_CASE("The shared cases state this build's version of the interface and its 
         served.lineup.state = origins[index];
         CHECK(nlohmann::json::parse(served.get(shared.at("health").at("path"))) == expected_health(health[index]));
     }
+}
+
+TEST_CASE("A failed inventory is not reported as an empty device list", "[delivery][api][inventory]")
+{
+    Served served("", 1);
+    CHECK(served.get("/api/v1/devices") == "[]");
+    served.devices.failure = TunerError::failed;
+    const auto answer = httplib::Client("127.0.0.1", served.port).Get("/api/v1/devices");
+    REQUIRE(answer);
+    CHECK(answer->status == 503);
+    CHECK(nlohmann::json::parse(answer->body).at("code") == "tuner.failed");
 }
 
 TEST_CASE("Every scan status of the shared cases is written byte for byte", "[delivery][api][contract]")

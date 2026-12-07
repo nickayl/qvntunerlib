@@ -20,9 +20,10 @@ TEST_CASE("Windows proxy receives the file backend and reports the absent file t
     REQUIRE_FALSE(locked.has_value());
     CHECK(locked.error() == application::TunerError::gone);
     const auto devices = backend.inventory()->list();
-    REQUIRE(devices.size() == 1);
-    CHECK(devices[0].name == "Emulated tuner");
-    CHECK(devices[0].detail == "recording");
+    REQUIRE(devices);
+    REQUIRE(devices->size() == 1);
+    CHECK((*devices)[0].name == "Emulated tuner");
+    CHECK((*devices)[0].detail == "recording");
     const auto decoder = adapters::TsduckDecoding::open();
     REQUIRE(decoder.has_value());
     const auto another = adapters::TsduckDecoding::open();
