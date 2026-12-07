@@ -11,6 +11,7 @@ The tuner process uses the libraries below. The exact files in an artifact are r
 | [spdlog](https://github.com/gabime/spdlog) 1.17 and [fmt](https://github.com/fmtlib/fmt) 12.2 | MIT | logging |
 | [JSON for Modern C++](https://github.com/nlohmann/json) 3.12 | MIT | versioned line-up storage and tests |
 | [Sentry Native](https://github.com/getsentry/sentry-native) 0.17.7 | MIT, Apache-2.0, BSD-3-Clause, ICU | optional transport-only diagnostics |
+| [OpenSSL](https://www.openssl.org/) | Apache-2.0 | TLS runtime |
 | [Catch2](https://github.com/catchorg/Catch2) 3.16 | BSL-1.0 | tests only |
 
 Can you replace libhdhomerun with a different build? Yes. We build it from the unmodified upstream archive and keep it as a separate shared library beside the tuner, so an ABI-compatible replacement remains possible without rebuilding qvntuner itself. The corresponding source archive and upstream licence belong in every artifact that contains it.

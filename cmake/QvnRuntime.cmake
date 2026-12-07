@@ -24,6 +24,29 @@ function(qvn_stage_tsduck_runtime target)
     endif()
 endfunction()
 
+# Stages and verifies all non-system imports of each MinGW executable.
+function(qvn_stage_windows_runtime target)
+    if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        return()
+    endif()
+    get_filename_component(compiler_bin "${CMAKE_OBJDUMP}" DIRECTORY)
+    set(search_dirs "${compiler_bin}")
+    if(TARGET qvn_libhdhomerun)
+        list(APPEND search_dirs "$<TARGET_FILE_DIR:qvn_libhdhomerun>")
+    endif()
+    set(script "${PROJECT_SOURCE_DIR}/cmake/StageWindowsRuntime.cmake")
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} "-DEXECUTABLE=$<TARGET_FILE:${target}>" "-DOBJDUMP=${CMAKE_OBJDUMP}"
+            "-DSEARCH_DIRS=${search_dirs}" -P "${script}" VERBATIM)
+    set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${script}")
+    if(BUILD_TESTING AND NOT target STREQUAL "qvntuner")
+        add_test(NAME ${target}_runtime_closure COMMAND ${CMAKE_COMMAND}
+            "-DEXECUTABLE=$<TARGET_FILE:${target}>" "-DOBJDUMP=${CMAKE_OBJDUMP}"
+            "-DSEARCH_DIRS=${search_dirs}" -DVERIFY_ONLY=ON -P "${script}")
+        set_tests_properties(${target}_runtime_closure PROPERTIES TIMEOUT 90)
+    endif()
+endfunction()
+
 # Stages the C API DLL before any executable or test discovery runs.
 function(qvn_stage_sentry_runtime target)
     if(WIN32 AND QVN_SENTRY)

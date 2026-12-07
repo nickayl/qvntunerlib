@@ -8,6 +8,7 @@ param(
     [switch] $RunParent
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../cmake/NoNativeDialogs.ps1')
 function Start-Child([string[]] $Arguments, [string] $Out, [string] $Err) {
     $info = [Diagnostics.ProcessStartInfo]::new($Executable)
     $info.UseShellExecute = $false

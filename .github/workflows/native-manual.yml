@@ -134,6 +134,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/ci-fuzz --target discovery_fuzz hdhomerun_http_fuzz native_http_fuzz host_options_fuzz event_fuzz --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          . ./cmake/NoNativeDialogs.ps1
           foreach ($name in @('discovery_fuzz','hdhomerun_http_fuzz','native_http_fuzz','host_options_fuzz','event_fuzz')) {
               $corpus = "build/ci-fuzz/corpus/$name"
               New-Item -ItemType Directory -Path $corpus -Force | Out-Null

@@ -40,6 +40,7 @@ int fail(std::string_view what, HANDLE child = nullptr)
 
 int main(int argc, char** argv)
 {
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (argc != 4 && argc != 5) { return fail("expected executable, recording, working directory and optional ctrl-c"); }
     const DWORD signal = argc == 5 && std::string_view(argv[4]) == "ctrl-c" ? CTRL_C_EVENT : CTRL_BREAK_EVENT;
     const std::filesystem::path executable(argv[1]), recording(argv[2]), work(argv[3]);

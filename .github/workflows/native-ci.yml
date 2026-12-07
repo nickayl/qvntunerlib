@@ -43,7 +43,7 @@ jobs:
             -DQVN_SENTRY=ON -DQVN_SENTRY_PREFIX="$(pwd -W)/build/ci-msvc/vcpkg_installed/x64-windows" \
             -DQVN_HOST_POWERSHELL="$(cygpath -m "$(command -v pwsh.exe)")" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
           cmake --build build/ci-gcc --parallel 4
-          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
+          pwsh.exe -NoProfile -File "$(cygpath -m cmake/Invoke-SafeNativeTests.ps1)" -CTest "$(cygpath -m "$(command -v ctest)")" -Build "$(cygpath -m build/ci-gcc)"
       - name: Package Windows RID
         shell: msys2 {0}
         run: |

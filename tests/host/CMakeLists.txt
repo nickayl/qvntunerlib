@@ -11,6 +11,7 @@ find_program(QVN_HOST_TSP NAMES tsp HINTS "$ENV{ProgramFiles}/TSDuck/bin")
 if(WIN32 AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP AND TARGET qvn::tsduck)
     add_executable(qvn_host_break_probe console_break_probe.cpp)
     qvn_target_warnings(qvn_host_break_probe)
+    qvn_stage_windows_runtime(qvn_host_break_probe)
     add_library(qvn_host_wrong_bridge SHARED wrong_bridge.cpp)
     qvn_target_warnings(qvn_host_wrong_bridge)
     add_test(NAME qvn_host_child_process
@@ -19,10 +20,6 @@ if(WIN32 AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP AND TARGET qvn::tsduck)
             -Table ${PROJECT_SOURCE_DIR}/proofs/macos-tsduck/tests/tables/sdt.xml -Work ${CMAKE_CURRENT_BINARY_DIR}
             -ConsoleBreakProbe $<TARGET_FILE:qvn_host_break_probe> -WrongBridge $<TARGET_FILE:qvn_host_wrong_bridge>)
     set_tests_properties(qvn_host_child_process PROPERTIES TIMEOUT 90)
-    if(TARGET qvn_libhdhomerun)
-        set_tests_properties(qvn_host_child_process PROPERTIES ENVIRONMENT_MODIFICATION
-            "PATH=path_list_prepend:$<TARGET_FILE_DIR:qvn_libhdhomerun>")
-    endif()
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP AND TARGET qvn::tsduck)
@@ -31,4 +28,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP A
             -Executable $<TARGET_FILE:qvntuner> -Tsp ${QVN_HOST_TSP}
             -Table ${PROJECT_SOURCE_DIR}/proofs/macos-tsduck/tests/tables/sdt.xml -Work ${CMAKE_CURRENT_BINARY_DIR})
     set_tests_properties(qvn_host_systemd_process PROPERTIES TIMEOUT 90)
+endif()
+if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT TEST qvntuner_runtime_closure)
+    get_filename_component(compiler_bin "${CMAKE_OBJDUMP}" DIRECTORY)
+    add_test(NAME qvntuner_runtime_closure COMMAND ${CMAKE_COMMAND}
+        "-DEXECUTABLE=$<TARGET_FILE:qvntuner>" "-DOBJDUMP=${CMAKE_OBJDUMP}"
+        "-DSEARCH_DIRS=${compiler_bin}" -DVERIFY_ONLY=ON -P "${PROJECT_SOURCE_DIR}/cmake/StageWindowsRuntime.cmake")
+    set_tests_properties(qvntuner_runtime_closure PROPERTIES TIMEOUT 90)
 endif()

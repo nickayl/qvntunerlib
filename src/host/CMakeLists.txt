@@ -93,3 +93,4 @@ if(WIN32 AND TARGET qvn_libhdhomerun)
     add_custom_command(TARGET qvntuner POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:qvn_libhdhomerun> $<TARGET_FILE_DIR:qvntuner>)
 endif()
+qvn_stage_windows_runtime(qvntuner)
