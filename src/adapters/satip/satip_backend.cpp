@@ -16,8 +16,12 @@ public:
     std::vector<application::TunerDevice> list() const override
     {
         SatIpSession session(request_.source, 0, request_.lock_wait);
-        return session.present() ? std::vector<application::TunerDevice>{{"SAT>IP", "", {}}}
-                                 : std::vector<application::TunerDevice>{};
+        std::vector<application::TunerDevice> devices;
+        if (session.present()) {
+            devices.emplace_back();
+            devices.back().name = "SAT>IP";
+        }
+        return devices;
     }
 
 private:
