@@ -16,6 +16,8 @@
 #include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include "adapters/tsduck/ts_file_reception.hpp"
+#include "adapters/tsduck/ts_file_tuner.hpp"
 #include "adapters/tsduck/tsduck_device_inventory.hpp"
 #include "adapters/tsduck/tsduck_reception.hpp"
 #include "application/lineup_guide.hpp"
@@ -48,6 +50,15 @@ extern "C" void ask_to_stop(int)
 
 using Carriers = std::vector<std::shared_ptr<const domain::Multiplex>>;
 
+// A recording stands for the tuner when one is named.
+std::unique_ptr<application::Tuner> tuner_of(const host::HostOptions& options)
+{
+    if (!options.emulate.empty()) {
+        return std::make_unique<adapters::TsFileTuner>(options.emulate);
+    }
+    return std::make_unique<adapters::TsduckTuner>(options.device, lock_wait);
+}
+
 // Scans once with a tuner of its own, which is closed before any channel is opened.
 std::vector<application::Channel> scan(const host::HostOptions& options, const Carriers& carriers, spdlog::logger& log)
 {
@@ -56,10 +67,10 @@ std::vector<application::Channel> scan(const host::HostOptions& options, const C
         asked.push_back(carrier.get());
     }
 
-    adapters::TsduckTuner tuner(options.device, lock_wait);
+    const std::unique_ptr<application::Tuner> tuner = tuner_of(options);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase use_case(numbering, [] { std::this_thread::sleep_for(busy_wait); });
-    const application::ScanReport report = use_case.scan(tuner, asked, [&log](const application::ScanProgress& step) {
+    const application::ScanReport report = use_case.scan(*tuner, asked, [&log](const application::ScanProgress& step) {
         log.info("Scanned {} of {} carriers, {} services so far.", step.asked, step.total, step.services);
     });
     for (const application::SkippedCarrier& skipped : report.skipped) {
@@ -149,16 +160,22 @@ int main(int argc, char* argv[])
     application::MultiplexSharing sharing(1);
     application::GuideStore events(most_guide_events);
     application::SignalBoard signal(1);
-    adapters::TsduckReception reception({options->device}, lock_wait, events, signal);
+    std::unique_ptr<application::ReceptionFactory> receptions;
+    std::unique_ptr<application::DeviceInventory> inventory;
+    if (options->emulate.empty()) {
+        receptions = std::make_unique<adapters::TsduckReception>(std::vector<std::string>{options->device}, lock_wait, events, signal);
+        inventory = std::make_unique<adapters::TsduckDeviceInventory>();
+    } else {
+        receptions = std::make_unique<adapters::TsFileReception>(options->emulate, events, signal);
+        inventory = std::make_unique<adapters::TsFileInventory>();
+    }
+    application::ReceptionFactory& reception = *receptions;
     listen_for_guide(*options, lineup, carriers, reception, events, *log);
     const application::LineupGuide guide(lineup, events);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase rescan(numbering, [] { std::this_thread::sleep_for(busy_wait); });
-    application::ScanJob scans(rescan, sharing, lineup, carriers, [device = options->device](std::size_t) {
-        return std::make_unique<adapters::TsduckTuner>(device, lock_wait);
-    });
-    const adapters::TsduckDeviceInventory devices;
-    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), signal, devices, log);
+    application::ScanJob scans(rescan, sharing, lineup, carriers, [&options](std::size_t) { return tuner_of(*options); });
+    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), signal, *inventory, log);
     if (const auto api_port = api.start(options->listen, options->api_port); !api_port) {
         log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;

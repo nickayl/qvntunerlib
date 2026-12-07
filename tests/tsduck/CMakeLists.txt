@@ -8,7 +8,8 @@ find_package(Catch2 3.16 CONFIG REQUIRED)
 add_executable(qvn_tsduck_tests
     ../unit/no_dialogs.cpp
     event_reader_tests.cpp
-    service_filter_tests.cpp)
+    service_filter_tests.cpp
+    ts_file_tests.cpp)
 target_link_libraries(qvn_tsduck_tests PRIVATE qvn::tsduck TSDuck::tsduck Catch2::Catch2WithMain)
 if(MSVC)
     # TSDuck's headers are not clean at /W4.

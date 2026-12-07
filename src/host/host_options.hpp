@@ -14,6 +14,8 @@ namespace qvn::host {
 
 /// @brief Holds what the command line asked of the host.
 struct HostOptions {
+    /// @brief A recording that stands for the tuner; empty to use a real one.
+    std::string emulate;
     /// @brief The tuner as TSDuck names it.
     std::string device = ":0";
     /// @brief The IPv4 address the device is served on.
@@ -41,13 +43,13 @@ class HostOptionsReader final {
 public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
-        "usage: qvntuner --carrier <hertz> [--carrier <hertz>]... [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
+        "usage: qvntuner (--carrier <hertz>... | --emulate <file.ts>) [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
         "                [--discovery] [--verbose]\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.
-    /// @return The options, or a sentence naming the first argument refused. At least one carrier is required, and the two ports differ.
+    /// @return The options, or a sentence naming the first argument refused. A carrier or a recording is required, not both, and the two ports differ.
     [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
 };
 
