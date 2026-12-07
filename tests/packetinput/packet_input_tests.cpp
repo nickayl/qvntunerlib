@@ -91,3 +91,155 @@ TEST_CASE("A packet input without decoding refuses before it starts the session"
     CHECK(tuner.tune(domain::AtscMultiplex(*domain::Frequency::from_hertz(546'000'000))).error() == application::TunerError::failed);
     CHECK(tuner.read_services().error() == application::TunerError::failed);
 }
+
+namespace {
+
+class ScriptedSession final {
+public:
+    ScriptedSession(std::string source, std::size_t, std::chrono::milliseconds) : script_(std::move(source)) {}
+    std::expected<void, application::TunerError> start(const domain::Multiplex&)
+    {
+        if (script_ == "busy") {
+            return std::unexpected(application::TunerError::busy);
+        }
+        bytes_.fill(0x47);
+        return {};
+    }
+    void stop() {}
+    std::expected<application::SignalReading, application::TunerError> signal()
+    {
+        ++signals_;
+        if ((script_ == "recover" && signals_ == 1) || (script_ == "lost" && signals_ > 1)) {
+            return std::unexpected(application::TunerError::gone);
+        }
+        return application::SignalReading{true, {}, {}};
+    }
+    std::span<const std::uint8_t> packets()
+    {
+        ++reads;
+        if (script_ == "misaligned") {
+            return std::span(bytes_).first(189);
+        }
+        if (script_ == "silent" || script_ == "lost" || (script_ == "recover" && (signals_ < 2 || delivered_))) {
+            return {};
+        }
+        if (script_ == "blocking") {
+            std::this_thread::sleep_for(5ms);
+            return {};
+        }
+        delivered_ = true;
+        return bytes_;
+    }
+    inline static std::atomic<unsigned> reads{0};
+private:
+    std::string script_;
+    unsigned signals_ = 0;
+    bool delivered_ = false;
+    std::array<std::uint8_t, 188 * 500> bytes_{};
+};
+
+class ScanDecoder final : public application::MultiplexDecoding {
+public:
+    explicit ScanDecoder(bool succeeds) : succeeds_(succeeds) {}
+    std::unique_ptr<application::ServiceFilter> filter(domain::ServiceId) const override { return {}; }
+    std::unique_ptr<application::EventReading> events(application::GuideStore&) const override { return {}; }
+    std::expected<std::vector<application::ScannedService>, application::TunerError> services(std::span<const std::uint8_t> bytes) const override
+    {
+        greatest = std::max(greatest, bytes.size());
+        if (succeeds_ && !bytes.empty()) {
+            return std::vector<application::ScannedService>{{1, 2, domain::ServiceId(3), {}, "Found"}};
+        }
+        return std::unexpected(application::TunerError::no_signal);
+    }
+    mutable std::size_t greatest = 0;
+private:
+    bool succeeds_;
+};
+
+const domain::AtscMultiplex carrier(*domain::Frequency::from_hertz(546'000'000));
+
+}
+
+TEST_CASE("A scan never spins on incomplete batches and never asks its decoder to read them")
+{
+    auto decoder = std::make_shared<ScanDecoder>(false);
+    ScriptedSession::reads = 0;
+    adapters::PacketInputTuner<ScriptedSession> tuner({"misaligned", 10ms, decoder}, 0, {40ms, 5ms, 5ms, 5ms});
+    REQUIRE(tuner.tune(carrier));
+    const auto result = tuner.read_services();
+    REQUIRE_FALSE(result);
+    CHECK(result.error() == application::TunerError::no_signal);
+    CHECK(decoder->greatest == 0);
+    CHECK(ScriptedSession::reads < 30);
+}
+
+TEST_CASE("A scan returns early when services appear, and caps the captured packet count")
+{
+    auto decoder = std::make_shared<ScanDecoder>(true);
+    adapters::PacketInputTuner<ScriptedSession> early({"fast", 10ms, decoder}, 0, {1s, 2ms, 5ms, 1ms});
+    REQUIRE(early.tune(carrier));
+    const auto began = std::chrono::steady_clock::now();
+    REQUIRE(early.read_services());
+    CHECK(std::chrono::steady_clock::now() - began < 500ms);
+    auto absent = std::make_shared<ScanDecoder>(false);
+    adapters::PacketInputTuner<ScriptedSession> cap({"fast", 10ms, absent}, 0, {1s, 5ms, 5ms, 1ms});
+    REQUIRE(cap.tune(carrier));
+    REQUIRE_FALSE(cap.read_services());
+    CHECK(absent->greatest == 188 * 100'000);
+}
+
+TEST_CASE("A packet input stream survives one status failure but closes after consecutive failures")
+{
+    auto decoder = std::make_shared<Decoder>();
+    application::GuideStore events(1);
+    application::SignalBoard board(1);
+    application::PacketFanOut recovering(1'000'000);
+    auto reader = recovering.subscribe();
+    adapters::PacketInputStream<ScriptedSession> stream({"recover", 10ms, decoder}, 0, recovering, events, board,
+        {20ms, 1ms, 5ms, 1ms});
+    REQUIRE(stream.start(carrier));
+    REQUIRE(reader->read(100ms));
+    stream.stop();
+    stream.stop();
+    REQUIRE_FALSE(stream.start(carrier));
+    CHECK_FALSE(board.read(0));
+
+    application::PacketFanOut lost(1024);
+    auto waiting = lost.subscribe();
+    adapters::PacketInputStream<ScriptedSession> ending({"lost", 10ms, decoder}, 0, lost, events, board,
+        {20ms, 1ms, 5ms, 1ms});
+    REQUIRE(ending.start(carrier));
+    const auto result = waiting->read(1s);
+    REQUIRE_FALSE(result);
+    CHECK(result.error() == application::StreamEnd::source_ended);
+    ending.stop();
+    CHECK_FALSE(board.read(0));
+}
+
+TEST_CASE("A refused or idle packet input does not keep a worker after stopping")
+{
+    auto decoder = std::make_shared<Decoder>();
+    application::GuideStore events(1);
+    application::SignalBoard board(1);
+    application::PacketFanOut packets(1024);
+    adapters::PacketInputStream<ScriptedSession> busy({"busy", 1ms, decoder}, 0, packets, events, board);
+    const auto refused = busy.start(carrier);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == application::TunerError::busy);
+    busy.stop();
+    adapters::PacketInputStream<ScriptedSession> blocking({"blocking", 1ms, decoder}, 0, packets, events, board,
+        {20ms, 1ms, 5ms, 1ms});
+    REQUIRE(blocking.start(carrier));
+    const auto began = std::chrono::steady_clock::now();
+    blocking.stop();
+    CHECK(std::chrono::steady_clock::now() - began < 100ms);
+    CHECK_FALSE(blocking.start(carrier));
+}
+
+TEST_CASE("A packet input without decoding does not return an absent filter across the port")
+{
+    application::GuideStore guide(1);
+    application::SignalBoard signal(1);
+    adapters::PacketInputReception<Session> reception({"unused", 10ms}, guide, signal);
+    CHECK_THROWS_AS(reception.filter(domain::ServiceId(1)), std::logic_error);
+}

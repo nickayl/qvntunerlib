@@ -25,3 +25,11 @@ TEST_CASE("An invalid HDHomeRun source is not treated as a discovered device")
     const auto carrier = domain::AtscMultiplex(*domain::Frequency::from_hertz(546'000'000));
     CHECK(tuner->tune(carrier).error() == application::TunerError::failed);
 }
+
+TEST_CASE("HDHomeRun encodes automatic terrestrial and cable carriers without truncating the frequency")
+{
+    adapters::HdHomeRunChannel channel;
+    CHECK(channel.encode(domain::AtscMultiplex(*domain::Frequency::from_hertz(42'000'000))) == "auto:42000000");
+    CHECK(channel.encode(domain::CableMultiplex(*domain::Frequency::from_hertz(1'002'000'000), 6'900'000)) == "auto:1002000000");
+    CHECK_FALSE(channel.encode(domain::AtscMultiplex(*domain::Frequency::from_hertz(4'294'967'296ULL))));
+}

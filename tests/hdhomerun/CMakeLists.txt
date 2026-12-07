@@ -6,4 +6,3 @@ if(TARGET qvn_hdhomerun)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:qvn_libhdhomerun> $<TARGET_FILE_DIR:qvn_hdhomerun_tests>)
     endif()
 endif()
-

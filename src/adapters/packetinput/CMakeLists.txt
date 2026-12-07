@@ -1,5 +1,7 @@
+find_package(spdlog CONFIG REQUIRED)
 add_library(qvn_packetinput STATIC packet_batch.cpp)
 add_library(qvn::packetinput ALIAS qvn_packetinput)
 target_include_directories(qvn_packetinput PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(qvn_packetinput PUBLIC qvn::application)
+target_link_libraries(qvn_packetinput PUBLIC qvn::application spdlog::spdlog)
+target_compile_definitions(qvn_packetinput PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
 qvn_target_warnings(qvn_packetinput)
