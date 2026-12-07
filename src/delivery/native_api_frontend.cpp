@@ -31,9 +31,22 @@ std::string described(const application::ScanStatus& status)
             issue.multiplex.frequency.hertz(), application::code_of(issue.multiplex.delivery), plp, application::code_of(issue.reason));
     }
     issues += ']';
+    std::string band = "[";
+    for (const auto& entry : status.band) {
+        if (band.size() > 1) { band += ','; }
+        band += std::format(R"({{"frequency":{},"channels":{}}})", entry.frequency.hertz(),
+            entry.channels ? std::to_string(*entry.channels) : "null");
+    }
+    band += ']';
+    std::string preview = "[";
+    for (const auto& name : status.preview) {
+        if (preview.size() > 1) { preview += ','; }
+        preview += JsonText().quoted(name);
+    }
+    preview += ']';
     const auto resumed = status.resumed_from ? std::to_string(*status.resumed_from) : "null";
-    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}","resumedFrom":{},"issues":{}}})",
-        status.running, status.asked, status.total, status.services, application::code_of(status.outcome), resumed, issues);
+    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}","resumedFrom":{},"issues":{},"band":{},"preview":{}}})",
+        status.running, status.asked, status.total, status.services, application::code_of(status.outcome), resumed, issues, band, preview);
 }
 
 std::string usb_id(std::optional<std::uint16_t> id)
@@ -172,10 +185,7 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.set_content(described(scans_.status()), json);
     });
     server.Post("/api/v1/scan", [this](const httplib::Request& request, httplib::Response& response) {
-        if (!carries_token(request)) {
-            SPDLOG_LOGGER_WARN(&log(), "A scan was asked without the token and refused.");
-            response.status = token_.empty() ? httplib::StatusCode::Forbidden_403 : httplib::StatusCode::Unauthorized_401;
-            response.set_content(refused(token_.empty() ? "scan.disabled" : "token.invalid"), json);
+        if (!permits_scan(request, response)) {
             return;
         }
         if (const auto started = scans_.start(); !started) {
@@ -188,6 +198,20 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.status = httplib::StatusCode::Accepted_202;
         response.set_content(described(scans_.status()), json);
     });
+    server.Delete("/api/v1/scan", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!permits_scan(request, response)) { return; }
+        scans_.request_stop();
+        response.status = httplib::StatusCode::NoContent_204;
+    });
+}
+
+bool NativeApiFrontend::permits_scan(const httplib::Request& request, httplib::Response& response) const
+{
+    if (carries_token(request)) { return true; }
+    SPDLOG_LOGGER_WARN(&log(), "A scan control request without the token was refused.");
+    response.status = token_.empty() ? httplib::StatusCode::Forbidden_403 : httplib::StatusCode::Unauthorized_401;
+    response.set_content(refused(token_.empty() ? "scan.disabled" : "token.invalid"), json);
+    return false;
 }
 
 std::string NativeApiFrontend::signal_document() const

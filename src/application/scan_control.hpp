@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <expected>
 #include <optional>
+#include <string>
 #include <vector>
 #include "application/tuner.hpp"
 #include <string_view>
@@ -69,6 +70,16 @@ struct ScanIssue {
     TunerError reason;
 };
 
+/// @brief One ordered carrier group in the scan-band display.
+struct ScanBandEntry {
+    /// @brief Frequency of the requested group.
+    domain::Frequency frequency;
+    /// @brief Services read by this group, or no value while it is pending.
+    std::optional<std::size_t> channels;
+    /// @brief Compares the frequency and its observed result.
+    friend bool operator==(const ScanBandEntry&, const ScanBandEntry&) = default;
+};
+
 /// @brief Describes where a scan stands.
 struct ScanStatus {
     /// @brief Whether a scan is running.
@@ -85,6 +96,10 @@ struct ScanStatus {
     std::optional<std::size_t> resumed_from{};
     /// @brief Issues of consumed groups and the pending interrupted candidate.
     std::vector<ScanIssue> issues{};
+    /// @brief Ordered configured and discovered groups; the first pending group is being asked while running.
+    std::vector<ScanBandEntry> band{};
+    /// @brief The first distinct nonempty service names observed, in reception order.
+    std::vector<std::string> preview{};
 };
 
 /// @brief Starts scans and says where they stand.
@@ -95,6 +110,9 @@ public:
     /// @brief Starts a scan that runs on its own.
     /// @return Nothing once the scan is under way, or why it was not started.
     [[nodiscard]] virtual std::expected<void, ScanStartError> start() = 0;
+
+    /// @brief Requests cancellation without waiting; does nothing when no scan can be cancelled.
+    virtual void request_stop() noexcept = 0;
 
     /// @brief Gets where the scan stands.
     /// @return The status, read at once.

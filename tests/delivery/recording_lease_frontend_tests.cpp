@@ -37,6 +37,7 @@ public:
 class Scans final : public ScanControl {
 public:
     std::expected<void, ScanStartError> start() override { return {}; }
+    void request_stop() noexcept override {}
     ScanStatus status() const override { return {}; }
 };
 class Devices final : public DeviceInventory {

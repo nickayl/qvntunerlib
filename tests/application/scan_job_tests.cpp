@@ -40,6 +40,7 @@ struct Script {
     std::optional<TunerError> refusal;
     std::optional<std::uint64_t> gone_at;
     bool silent = false;
+    std::vector<std::string> names;
     bool hold_final_read = false;
     std::binary_semaphore final_reading{0};
     std::binary_semaphore may_read{0};
@@ -74,6 +75,13 @@ public:
             return std::vector<ScannedService>{};
         }
         const auto id = static_cast<std::uint16_t>(hertz_ / 1'000'000);
+        if (!script_.names.empty()) {
+            std::vector<ScannedService> services;
+            for (std::size_t at = 0; at < script_.names.size(); ++at) {
+                services.push_back({1, id, ServiceId(static_cast<std::uint16_t>(at + 1)), std::nullopt, script_.names[at]});
+            }
+            return services;
+        }
         return std::vector{ScannedService{1, 1, ServiceId(id), std::nullopt, "s"}};
     }
 
@@ -87,6 +95,7 @@ public:
     std::vector<Channel> load() noexcept override { return {}; }
     std::expected<void, std::string> save(std::span<const Channel> channels) noexcept override
     {
+        if (hold_save) { saving.release(); may_save.acquire(); }
         ++saves;
         if (fail) { return std::unexpected("storage refused"); }
         kept.assign(channels.begin(), channels.end());
@@ -95,6 +104,9 @@ public:
 
     int saves = 0;
     bool fail = false;
+    bool hold_save = false;
+    std::binary_semaphore saving{0};
+    std::binary_semaphore may_save{0};
     std::vector<Channel> kept;
 };
 
@@ -359,5 +371,134 @@ TEST_CASE("An interrupted scan resumes within 15 minutes and forgets older occur
         CHECK(fixture.script.tunes == before + (within ? 1 : 2));
         CHECK(resumed.services == 2);
         CHECK(resumed.issues.empty());
+    }
+}
+
+TEST_CASE("Band and preview expose progress by carrier group and preserve it on a cancelled resume", "[application][scan][job][band]")
+{
+    Fixture fixture;
+    const auto before = fixture.job.status();
+    REQUIRE(before.band.size() == 2);
+    CHECK(before.total == 2);
+    CHECK(before.band[0] == ScanBandEntry{*Frequency::from_hertz(498000000), std::nullopt});
+    CHECK(before.band[1] == ScanBandEntry{*Frequency::from_hertz(546000000), std::nullopt});
+    CHECK(before.preview.empty());
+    fixture.script.names = {"Original"};
+    REQUIRE(fixture.job.start().has_value());
+    REQUIRE(fixture.ended().outcome == ScanOutcome::completed);
+    fixture.script.names = {"New", "Another"};
+    fixture.script.hold_final_read = true;
+    REQUIRE(fixture.job.start().has_value());
+    fixture.script.final_reading.acquire();
+    const auto partial = fixture.job.status();
+    fixture.job.request_stop();
+    fixture.job.request_stop();
+    fixture.script.may_read.release();
+    CHECK(partial.running);
+    CHECK(partial.asked == 1);
+    REQUIRE(partial.band.size() == 2);
+    CHECK(partial.band[0].channels == 2);
+    CHECK_FALSE(partial.band[1].channels);
+    CHECK(partial.preview == std::vector<std::string>{"New", "Another"});
+    const auto cancelled = fixture.ended();
+    CHECK(cancelled.outcome == ScanOutcome::interrupted);
+    CHECK(cancelled.band == partial.band);
+    CHECK(cancelled.preview == partial.preview);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.lineup.services().front().service.name == "Original");
+    fixture.script.hold_final_read = false;
+    REQUIRE(fixture.job.start().has_value());
+    const auto resumed = fixture.ended();
+    CHECK(resumed.outcome == ScanOutcome::completed);
+    CHECK(resumed.resumed_from == 1);
+    REQUIRE(resumed.band.size() == 2);
+    CHECK(resumed.band[0].channels == 2);
+    CHECK(resumed.band[1].channels == 2);
+    CHECK(resumed.preview == partial.preview);
+    CHECK(fixture.persistence.saves == 2);
+}
+
+TEST_CASE("A stop after the commit claim returns without waiting for storage and cannot undo it", "[application][scan][job][band]")
+{
+    Fixture fixture;
+    fixture.persistence.hold_save = true;
+    REQUIRE(fixture.job.start().has_value());
+    const bool entered = fixture.persistence.saving.try_acquire_for(2s);
+    if (!entered) { fixture.persistence.may_save.release(); }
+    REQUIRE(entered);
+    auto cancellation = std::async(std::launch::async, [&] { fixture.job.request_stop(); });
+    const bool immediate = cancellation.wait_for(500ms) == std::future_status::ready;
+    fixture.persistence.may_save.release();
+    cancellation.get();
+    CHECK(immediate);
+    CHECK(fixture.ended().outcome == ScanOutcome::completed);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.lineup.services().size() == 2);
+    fixture.job.request_stop();
+    CHECK(fixture.job.status().outcome == ScanOutcome::completed);
+}
+
+TEST_CASE("The preview keeps the first twelve distinct nonempty bounded UTF-8 names", "[application][scan][job][band]")
+{
+    Fixture fixture;
+    const std::string long_name = std::string(127, 'a') + "\xC3\xA8";
+    fixture.script.names = {"", "First", "First", long_name};
+    for (int at = 0; at < 20; ++at) { fixture.script.names.push_back("Name " + std::to_string(at)); }
+    REQUIRE(fixture.job.start().has_value());
+    const auto status = fixture.ended();
+    REQUIRE(status.preview.size() == 12);
+    CHECK(status.preview[0] == "First");
+    CHECK(status.preview[1] == std::string(127, 'a'));
+    CHECK(status.preview[2] == "Name 0");
+    CHECK(status.preview.back() == "Name 9");
+    REQUIRE(status.band.size() == 2);
+    CHECK(status.band[0].channels == fixture.script.names.size());
+    CHECK(status.band[1].channels == fixture.script.names.size());
+}
+
+namespace {
+class DiscoveringBandTuner final : public Tuner, public CarrierDiscovery {
+public:
+    std::expected<void, TunerError> tune(const qvn::domain::Multiplex& carrier) override { frequency_ = carrier.frequency().hertz(); return {}; }
+    std::expected<std::vector<ScannedService>, TunerError> read_services() override { return std::vector<ScannedService>{}; }
+    std::shared_ptr<const qvn::domain::Multiplex> actual_carrier() const override { return nullptr; }
+    std::vector<std::shared_ptr<const qvn::domain::Multiplex>> discovered_carriers() const override
+    {
+        std::vector<std::shared_ptr<const qvn::domain::Multiplex>> result;
+        if (frequency_ == 498000000) {
+            for (std::uint64_t at = 0; at < 70; ++at) {
+                result.push_back(std::make_shared<TerrestrialMultiplex>(*Frequency::from_hertz(600000000 + at * 1000000), 8000000, std::nullopt));
+            }
+        }
+        return result;
+    }
+private:
+    std::uint64_t frequency_ = 0;
+};
+}
+
+TEST_CASE("Discovered band entries append in order and stop at plan plus sixty-four", "[application][scan][job][band]")
+{
+    ChannelNumbering numbering;
+    ScanUseCase scan(numbering, [] {});
+    MultiplexSharing sharing(1, 200ms);
+    Lineup lineup;
+    RecordingPersistence persistence;
+    RecordingTelemetry telemetry;
+    ScanJob job(scan, sharing, lineup, persistence, telemetry, two_carriers(), [](std::size_t) { return std::make_unique<DiscoveringBandTuner>(); });
+    REQUIRE(job.start().has_value());
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (job.status().running && std::chrono::steady_clock::now() < deadline) { std::this_thread::sleep_for(1ms); }
+    const auto status = job.status();
+    REQUIRE_FALSE(status.running);
+    REQUIRE(status.band.size() == 66);
+    CHECK(status.total == status.band.size());
+    CHECK(status.asked == status.total);
+    CHECK(status.outcome == ScanOutcome::nothing_found);
+    REQUIRE(telemetry.notices.size() == 1);
+    CHECK(telemetry.notices[0].site == "scan.discovery");
+    for (std::size_t at = 2; at < status.band.size(); ++at) {
+        CHECK(status.band[at].frequency.hertz() == 600000000 + (at - 2) * 1000000);
+        CHECK(status.band[at].channels == 0);
     }
 }

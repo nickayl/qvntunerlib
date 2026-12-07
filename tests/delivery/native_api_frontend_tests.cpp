@@ -40,9 +40,11 @@ public:
         return {};
     }
 
+    void request_stop() noexcept override { ++stopped; }
     qvn::application::ScanStatus status() const override { return current; }
 
     int started = 0;
+    std::atomic<int> stopped = 0;
     std::optional<qvn::application::ScanStartError> refusal;
     qvn::application::ScanStatus current;
 };
@@ -151,7 +153,9 @@ TEST_CASE("A scan starts only for a request carrying the whole token", "[deliver
 TEST_CASE("Without a token configured no request starts a scan, though its status is read", "[delivery][api]")
 {
     Served served("");
-    served.scans.current = {true, 3, 40, 38, qvn::application::ScanOutcome::completed};
+    served.scans.current = {true, 1, 2, 38, qvn::application::ScanOutcome::completed};
+    served.scans.current.band = {{*qvn::domain::Frequency::from_hertz(546000000), 38}, {*qvn::domain::Frequency::from_hertz(554000000), std::nullopt}};
+    served.scans.current.preview = {"One"};
     httplib::Client client("127.0.0.1", served.port);
 
     const auto asked = client.Post("/api/v1/scan", httplib::Headers{{"Authorization", "Bearer x"}}, "", "application/json");
@@ -162,7 +166,7 @@ TEST_CASE("Without a token configured no request starts a scan, though its statu
     CHECK(asked->body == R"({"code":"scan.disabled"})");
     CHECK(served.scans.started == 0);
     REQUIRE(status);
-    CHECK(status->body == R"({"running":true,"asked":3,"total":40,"services":38,"outcome":"completed","resumedFrom":null,"issues":[]})");
+    CHECK(status->body == R"({"running":true,"asked":1,"total":2,"services":38,"outcome":"completed","resumedFrom":null,"issues":[],"band":[{"frequency":546000000,"channels":38},{"frequency":554000000,"channels":null}],"preview":["One"]})");
 }
 
 TEST_CASE("A scan the device cannot start is a conflict naming why", "[delivery][api]")

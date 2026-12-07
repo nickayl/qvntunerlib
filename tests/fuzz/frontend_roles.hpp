@@ -38,6 +38,7 @@ public:
     {
         return std::unexpected(application::ScanStartError::tuner_busy);
     }
+    void request_stop() noexcept override {}
     application::ScanStatus status() const override { return {}; }
 };
 

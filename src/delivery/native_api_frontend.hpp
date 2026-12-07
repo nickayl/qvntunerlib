@@ -47,6 +47,7 @@ protected:
 
 private:
     [[nodiscard]] bool permits_recordings(const httplib::Request& request, httplib::Response& response) const;
+    [[nodiscard]] bool permits_scan(const httplib::Request& request, httplib::Response& response) const;
     [[nodiscard]] bool carries_token(const httplib::Request& request) const;
     [[nodiscard]] std::string signal_document() const;
 

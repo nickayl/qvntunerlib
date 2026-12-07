@@ -55,7 +55,9 @@ public:
         return {};
     }
 
+    void request_stop() noexcept override { ++stopped; }
     ScanStatus status() const override { return current; }
+    std::atomic<unsigned> stopped = 0;
 
     std::optional<ScanStartError> refusal;
     ScanStatus current;
@@ -167,7 +169,29 @@ TEST_CASE("Every scan status of the shared cases is written byte for byte", "[de
                     *qvn::domain::Frequency::from_hertz(issue.at("frequency").get<std::uint64_t>()), pipe, {}, *delivery, 8'000'000, 0}, *reason});
             }
         }
+        for (const auto& group : entry.at("band")) {
+            std::optional<std::size_t> channels;
+            if (!group.at("channels").is_null()) { channels = group.at("channels").get<std::size_t>(); }
+            served.scans.current.band.push_back({*qvn::domain::Frequency::from_hertz(group.at("frequency").get<std::uint64_t>()), channels});
+        }
+        served.scans.current.preview = entry.at("preview").get<std::vector<std::string>>();
+        REQUIRE(served.scans.current.band.size() == served.scans.current.total);
         CHECK(served.get("/api/v1/scan") == entry.at("body").get<std::string>());
+    }
+}
+
+TEST_CASE("Every shared stop request has the exact authorization refusal or empty 204", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    for (const auto& entry : shared.at("scanStops")) {
+        INFO(entry.at("name").get<std::string>());
+        Served served(entry.at("token").get<std::string>(), 1);
+        const auto answer = httplib::Client("127.0.0.1", served.port)
+            .Delete("/api/v1/scan", httplib::Headers{{"Authorization", entry.at("sent").get<std::string>()}});
+        REQUIRE(answer);
+        CHECK(answer->status == entry.at("status").get<int>());
+        CHECK(answer->body == entry.at("body").get<std::string>());
+        CHECK(served.scans.stopped.load() == entry.at("calls").get<unsigned>());
     }
 }
 

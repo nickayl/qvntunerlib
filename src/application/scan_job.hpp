@@ -25,6 +25,10 @@ public:
     using Clock = std::function<std::chrono::steady_clock::time_point()>;
     /// @brief The maximum age of an interrupted scan that can be resumed.
     static constexpr auto checkpoint_lifetime = std::chrono::minutes(15);
+    /// @brief Most distinct service names in a progress preview.
+    static constexpr std::size_t max_preview_names = 12;
+    /// @brief Maximum UTF-8 bytes retained per preview name.
+    static constexpr std::size_t max_preview_name_bytes = 128;
 
     /// @brief Makes a scan of explicit carriers, each as a group of one.
     ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
@@ -48,11 +52,16 @@ public:
     /// @brief Starts a new scan, or resumes the next pending group on interruption.
     [[nodiscard]] std::expected<void, ScanStartError> start() override;
 
+    /// @inheritdoc
+    void request_stop() noexcept override;
+
     /// @brief Gets a snapshot of the scan state without waiting for its tuner.
     [[nodiscard]] ScanStatus status() const override;
 
 private:
     void run(std::stop_token stop, Lease<ScanClaim> lease);
+    [[nodiscard]] std::vector<ScanBandEntry> make_band(std::span<const CarrierAlternatives> groups) const;
+    void publish_progress(const ScanProgress& step);
 
     const ScanUseCase& scan_;
     MultiplexSharing& sharing_;
@@ -67,6 +76,7 @@ private:
     std::optional<std::chrono::steady_clock::time_point> interrupted_at_;
     mutable std::mutex mutex_;
     ScanStatus status_;
+    bool committing_ = false;
     // Last: joined before anything it reads is destroyed.
     std::jthread scanning_;
 };
