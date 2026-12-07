@@ -12,7 +12,7 @@ public:
     /// @brief Initializes the guide of a line-up.
     /// @param lineup The line-up; it outlives this object.
     /// @param events The store; it outlives this object.
-    LineupGuide(const LineupSource& lineup, const GuideStore& events);
+    LineupGuide(const LineupSource& lineup, const GuideEventSource& events);
 
     /// @brief Writes the guide as it stands.
     /// @return An XMLTV document naming each channel of the line-up by its number, with the events kept for it.
@@ -20,7 +20,7 @@ public:
 
 private:
     const LineupSource& lineup_;
-    const GuideStore& events_;
+    const GuideEventSource& events_;
 };
 
 } // namespace qvn::application

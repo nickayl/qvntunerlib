@@ -4,7 +4,7 @@
 
 namespace qvn::application {
 
-LineupGuide::LineupGuide(const LineupSource& lineup, const GuideStore& events) : lineup_(lineup), events_(events) {}
+LineupGuide::LineupGuide(const LineupSource& lineup, const GuideEventSource& events) : lineup_(lineup), events_(events) {}
 
 std::string LineupGuide::document() const
 {
@@ -14,7 +14,8 @@ std::string LineupGuide::document() const
             listed.number, listed.service.name});
     }
     const std::vector<GuideEvent> events = events_.events();
-    return GuideAssembler().assemble(events, channels);
+    auto document = GuideAssembler().assemble(events, channels);
+    return document ? std::move(*document) : GuideAssembler().assemble({}).value();
 }
 
 } // namespace qvn::application

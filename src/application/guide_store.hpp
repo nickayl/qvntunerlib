@@ -13,8 +13,19 @@
 
 namespace qvn::application {
 
+/// @brief Reads the events available to a guide.
+class GuideEventSource {
+public:
+    virtual ~GuideEventSource() = default;
+    /// @brief Gets the current events.
+    /// @return A copy of the events.
+    [[nodiscard]] virtual std::vector<GuideEvent> events() const = 0;
+protected:
+    GuideEventSource() = default;
+};
+
 /// @brief Keeps the events the air announced, for any number of threads.
-class GuideStore final {
+class GuideStore final : public GuideEventSource {
 public:
     /// @brief Initializes an empty store.
     /// @param capacity The most events kept at once.
@@ -28,7 +39,7 @@ public:
 
     /// @brief Gets the events kept.
     /// @return A copy of the events, ordered by network, stream, service and identifier.
-    [[nodiscard]] std::vector<GuideEvent> events() const;
+    [[nodiscard]] std::vector<GuideEvent> events() const override;
 
     /// @brief Gets the number of events kept.
     /// @return The number of events.

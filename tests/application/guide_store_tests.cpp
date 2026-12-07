@@ -180,10 +180,26 @@ TEST_CASE("Programme times remain ordered in UTC across both European daylight-s
         event(1, 3, autumn, 1h, "Autumn before"),
         event(1, 1, spring, 1h, "Spring before")
     };
-    const auto guide = GuideAssembler().assemble(events);
+    const auto guide = GuideAssembler().assemble(events).value();
     CHECK_THAT(guide, ContainsSubstring("start=\"20260329003000 +0000\" stop=\"20260329013000 +0000\""));
     CHECK_THAT(guide, ContainsSubstring("start=\"20261025003000 +0000\" stop=\"20261025013000 +0000\""));
     CHECK(guide.find("Spring before") < guide.find("Spring after"));
     CHECK(guide.find("Spring after") < guide.find("Autumn before"));
     CHECK(guide.find("Autumn before") < guide.find("Autumn after"));
+}
+
+TEST_CASE("A lineup guide safely renders an empty document when its event source overflows", "[application][guide][boundary]")
+{
+    /// @brief Supplies an event with an unrepresentable end.
+    class OverflowEvents final : public GuideEventSource {
+    public:
+        std::vector<GuideEvent> events() const override
+        {
+            return {event(1551, 1, std::chrono::sys_seconds::max() - 1s, 2s, "Overflow")};
+        }
+    };
+    FixedLineup lineup;
+    const OverflowEvents source;
+    const auto document = LineupGuide(lineup, source).document();
+    CHECK(document == "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"qvntuner\">\n</tv>\n");
 }

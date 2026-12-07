@@ -113,10 +113,24 @@ std::string programme(const GuideEvent& event, std::string_view channel)
 
 constexpr std::string_view opening = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"qvntuner\">\n";
 
+/// @brief Validates the representability of every positive event end.
+/// @param events The events to validate.
+/// @return Nothing when valid, or the refusal.
+std::expected<void, GuideAssemblyError> validate(std::span<const GuideEvent> events)
+{
+    for (const auto& event : events) {
+        if (event.lasts > std::chrono::seconds::zero() && event.starts > std::chrono::sys_seconds::max() - event.lasts) {
+            return std::unexpected(GuideAssemblyError::time_overflow);
+        }
+    }
+    return {};
+}
+
 } // namespace
 
-std::string GuideAssembler::assemble(std::span<const GuideEvent> events) const
+std::expected<std::string, GuideAssemblyError> GuideAssembler::assemble(std::span<const GuideEvent> events) const
 {
+    if (const auto checked = validate(events); !checked) { return std::unexpected(checked.error()); }
     std::vector<const GuideEvent*> ordered = announced(events);
     std::ranges::stable_sort(ordered, [](const GuideEvent* left, const GuideEvent* right) {
         return std::tuple(left->original_network, left->transport_stream, left->service.value(), left->starts)
@@ -139,8 +153,9 @@ std::string GuideAssembler::assemble(std::span<const GuideEvent> events) const
     return document;
 }
 
-std::string GuideAssembler::assemble(std::span<const GuideEvent> events, std::span<const GuideChannel> channels) const
+std::expected<std::string, GuideAssemblyError> GuideAssembler::assemble(std::span<const GuideEvent> events, std::span<const GuideChannel> channels) const
 {
+    if (const auto checked = validate(events); !checked) { return std::unexpected(checked.error()); }
     using ServiceKey = std::tuple<std::uint16_t, std::uint16_t, std::uint16_t>;
     std::map<ServiceKey, const GuideChannel*> listed;
     std::string document(opening);
