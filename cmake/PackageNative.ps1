@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-f]{40}$')] [string] $SourceCommit,
     [string[]] $RuntimeDirectory = @(),
     [string[]] $RuntimeFile = @(),
-    [string[]] $LicenseDirectory = @()
+    [string[]] $LicenseDirectory = @(),
+    [string] $Live555Source
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -136,6 +137,30 @@ $sourceArchive = Join-Path $build "_deps/libhdhomerun-tmp/$sourceName"
 if ((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '75882951e4be9f558ad43706f2818cf1e87ba4fb46b01b468f5401d6a3e1bc11') { throw 'libhdhomerun corresponding source checksum mismatch' }
 Add-PackageFile $sourceArchive "sources/$sourceName"
 Add-PackageFile (Join-Path $build '_deps/libhdhomerun-src/LICENSE') 'licenses/libhdhomerun/LICENSE'
+$live555 = Select-String -LiteralPath $cache -Pattern '^unofficial-live555_DIR:PATH=(.+)$' | Select-Object -First 1
+if ($live555 -and -not $live555.Matches[0].Groups[1].Value.EndsWith('-NOTFOUND')) {
+    $liveDir = $live555.Matches[0].Groups[1].Value
+    Add-PackageFile (Join-Path (Split-Path $liveDir -Parent) 'live555/copyright') 'licenses/live555/copyright'
+    $liveArchiveName = 'live.2026.11.27.tar.gz'
+    if (-not $Live555Source) {
+        $downloads = if ($env:VCPKG_DOWNLOADS) {$env:VCPKG_DOWNLOADS} elseif ($env:VCPKG_ROOT) {Join-Path $env:VCPKG_ROOT 'downloads'} else {throw 'LIVE555 corresponding source path required'}
+        $Live555Source = Join-Path $downloads $liveArchiveName
+    }
+    if ((Get-FileHash -LiteralPath $Live555Source -Algorithm SHA512).Hash.ToLowerInvariant() -ne 'e347f3170560652d3ed155eaa35e671f4a9f0b68043f366cb87d7a8876175f001a1015a785d22dd8906f0d77257b97314452ff86c478cf75239ad2c11cd25864') { throw 'LIVE555 corresponding source checksum mismatch' }
+    Add-PackageFile $Live555Source "sources/$liveArchiveName"
+    $members = @(& tar -tf $Live555Source)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect verified LIVE555 archive' }
+    $scratch = Join-Path ([IO.Path]::GetTempPath()) ('qvn-live555-license-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $scratch | Out-Null
+    foreach ($name in @('COPYING','COPYING.LESSER')) {
+        $member = @($members | Where-Object { (Split-Path $_ -Leaf) -ceq $name })
+        if ($member.Count -ne 1) { throw "Missing or ambiguous LIVE555 licence text: $name" }
+        $text = Join-Path $scratch $name
+        & tar -xOf $Live555Source $member[0] > $text
+        if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $text).Length -eq 0) { throw "Cannot read LIVE555 licence text: $name" }
+        Add-PackageFile $text "licenses/live555/$name"
+    }
+}
 if ($IsWindows) {
     $tsduck = if ($env:TSDUCK) {$env:TSDUCK} else {Join-Path $env:ProgramFiles 'TSDuck'}
     foreach ($name in @('LICENSE.txt','OTHERS.txt')) { Add-PackageFile (Join-Path $tsduck $name) "licenses/tsduck/$name" }

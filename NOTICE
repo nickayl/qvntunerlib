@@ -3,3 +3,9 @@ Copyright 2026 Quven Technologies S.R.L.
 
 This product includes qvntunerlib, free open source software developed by Quven
 (https://quven.tv).
+
+When SAT>IP is built, LIVE555 is linked statically through the official vcpkg port.
+Its unmodified corresponding source and LGPL/GPL licence texts accompany the
+artifact; qvntunerlib is public Apache-2.0 source and the pinned vcpkg manifest
+plus standard CMake presets provide the build recipe to relink with a compatible
+LIVE555 build.
