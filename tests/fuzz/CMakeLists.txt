@@ -11,6 +11,8 @@ function(qvn_fuzz_target name)
 endfunction()
 
 qvn_fuzz_target(discovery_fuzz qvn::delivery)
+qvn_fuzz_target(hdhomerun_http_fuzz qvn::delivery)
+qvn_fuzz_target(native_http_fuzz qvn::delivery)
 qvn_fuzz_target(host_options_fuzz qvn::host_options)
 if(TARGET qvn::tsduck)
     find_package(TSDuck 3.45 REQUIRED)

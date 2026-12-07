@@ -1,0 +1,8 @@
+POST /api/v1/recordings/leases HTTP/1.1
+Host: localhost
+Authorization: Bearer fuzz-only-token!
+Content-Type: application/json
+Content-Length: 13
+Connection: close
+
+{"channel":1}

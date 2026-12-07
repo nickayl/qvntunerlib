@@ -1,0 +1,4 @@
+GET /auto/v1?lease=0123456789abcdef0123456789abcdef HTTP/1.1
+Host: localhost:5004
+Connection: close
+

@@ -21,7 +21,7 @@ namespace qvn::testing {
 /// @brief A raw HTTP peer confined to a frontend's ephemeral loopback port.
 class LoopbackHttpPeer final {
 public:
-    explicit LoopbackHttpPeer(std::uint16_t port)
+    explicit LoopbackHttpPeer(std::uint16_t port, int receive_buffer = 0)
     {
 #if defined(_WIN32)
         WSADATA data{};
@@ -33,6 +33,13 @@ public:
         socket_ = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (socket_ == invalid) {
             return;
+        }
+        if (receive_buffer > 0) {
+#if defined(_WIN32)
+            ::setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receive_buffer), sizeof(receive_buffer));
+#else
+            ::setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof(receive_buffer));
+#endif
         }
         sockaddr_in address{};
         address.sin_family = AF_INET;

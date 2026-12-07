@@ -56,14 +56,30 @@ public:
 private:
     bool sent_ = false;
 };
+class BurstPacket final : public ChannelStream {
+public:
+    explicit BurstPacket(std::atomic<unsigned>& active) : active_(active) { ++active_; }
+    ~BurstPacket() override { --active_; }
+    std::expected<std::vector<std::uint8_t>, StreamEnd> read(std::chrono::milliseconds) override
+    {
+        return std::vector<std::uint8_t>(188 * 256, 0x47);
+    }
+private:
+    std::atomic<unsigned>& active_;
+};
 class Viewers final : public ChannelStreams {
 public:
     std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> open(std::uint32_t) override
     {
         ++opened;
+        if (burst) {
+            return std::make_unique<BurstPacket>(active);
+        }
         return std::make_unique<Packet>();
     }
     std::atomic<unsigned> opened{0};
+    std::atomic<unsigned> active{0};
+    std::atomic<bool> burst{false};
 };
 class Recordings final : public RecordingLeases {
 public:
@@ -325,4 +341,52 @@ TEST_CASE("An unrecognized HTTP path is never copied verbatim into the log", "[d
     rig.api.stop();
     rig.hdhr.stop();
     CHECK(rig.output.str().find("private-placeholder") == std::string::npos);
+}
+
+TEST_CASE("An HDHomeRun stream stays alive through a four second pause in a local reader", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    rig.viewers.burst = true;
+    {
+        qvn::testing::LoopbackHttpPeer peer(rig.hdhr_port, 4096);
+        REQUIRE(peer.connected());
+        REQUIRE(peer.send("GET /auto/v1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+        const auto until = std::chrono::steady_clock::now() + 1s;
+        while (rig.viewers.active == 0 && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(5ms);
+        }
+        REQUIRE(rig.viewers.active == 1);
+        std::this_thread::sleep_for(4s);
+        CHECK(rig.viewers.active == 1);
+        const auto answer = peer.read(1s);
+        CHECK(answer.find("HTTP/1.1 200") != std::string::npos);
+        CHECK(answer.size() > 188);
+    }
+    const auto until = std::chrono::steady_clock::now() + 2s;
+    while (rig.viewers.active != 0 && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(5ms);
+    }
+    CHECK(rig.viewers.active == 0);
+}
+
+TEST_CASE("A local stream reader that never resumes releases its handler within the write deadline", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    rig.viewers.burst = true;
+    qvn::testing::LoopbackHttpPeer peer(rig.hdhr_port, 4096);
+    REQUIRE(peer.connected());
+    REQUIRE(peer.send("GET /auto/v1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+    const auto opened = std::chrono::steady_clock::now() + 1s;
+    while (rig.viewers.active == 0 && std::chrono::steady_clock::now() < opened) {
+        std::this_thread::sleep_for(5ms);
+    }
+    REQUIRE(rig.viewers.active == 1);
+    const auto health = httplib::Client("127.0.0.1", rig.hdhr_port).Get("/lineup_status.json");
+    REQUIRE(health);
+    CHECK(health->status == 200);
+    const auto deadline = std::chrono::steady_clock::now() + 13s;
+    while (rig.viewers.active != 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(20ms);
+    }
+    CHECK(rig.viewers.active == 0);
 }

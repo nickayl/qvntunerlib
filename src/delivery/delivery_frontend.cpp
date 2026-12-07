@@ -15,7 +15,7 @@ void DeliveryFrontend::configure(httplib::Server& server)
 {
     server.set_payload_max_length(largest_body);
     server.set_read_timeout(std::chrono::seconds(2));
-    server.set_write_timeout(std::chrono::seconds(2));
+    server.set_write_timeout(std::chrono::seconds(10));
     server.set_keep_alive_timeout(std::chrono::seconds(2));
     server.set_keep_alive_max_count(16);
     server.new_task_queue = [] { return new httplib::ThreadPool(8, 32, 64); };
