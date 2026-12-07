@@ -9,6 +9,7 @@ qvn_add_tests(qvn_application_tests
         lineup_origin_tests.cpp
         multiplex_identity_tests.cpp
         multiplex_sharing_tests.cpp
+        native_status_map_tests.cpp
         packet_fan_out_tests.cpp
         scan_job_tests.cpp
         scan_use_case_tests.cpp
