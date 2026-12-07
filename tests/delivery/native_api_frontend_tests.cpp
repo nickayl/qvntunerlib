@@ -57,7 +57,7 @@ constexpr const char* secret = "0123456789abcdef";
 
 struct Served {
     explicit Served(std::string token = secret)
-        : api(guide, lineup, scans, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"), std::chrono::milliseconds(5))
+        : api(guide, lineup, scans, recordings, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"), std::chrono::milliseconds(5))
     {
         port = api.start("127.0.0.1", 0).value();
     }
@@ -67,6 +67,7 @@ struct Served {
     FakeScans scans;
     qvn::application::SignalBoard signal{2};
     FixedDevices devices;
+    qvn::application::DisabledRecordingLeases recordings;
     NativeApiFrontend api;
     std::uint16_t port = 0;
 };

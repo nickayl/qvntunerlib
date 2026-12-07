@@ -87,7 +87,8 @@ struct Rig {
         std::make_shared<spdlog::logger>("test", std::make_shared<spdlog::sinks::ostream_sink_mt>(written));
     FixedLineup lineup;
     FakeStreams streams;
-    HdHomeRunFrontend frontend{DeviceIdentity{"10AB12CD", "Quven tuner", "", 1}, lineup, streams, logger};
+    qvn::application::DisabledRecordingLeases recordings;
+    HdHomeRunFrontend frontend{DeviceIdentity{"10AB12CD", "Quven tuner", "", 1}, lineup, streams, recordings, logger};
 };
 
 } // namespace

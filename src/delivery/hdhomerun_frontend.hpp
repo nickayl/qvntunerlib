@@ -5,6 +5,7 @@
 #include <string>
 
 #include "application/channel_streams.hpp"
+#include "application/recording_leases.hpp"
 #include "application/lineup_source.hpp"
 #include "delivery/delivery_frontend.hpp"
 #include "delivery/hdhomerun_documents.hpp"
@@ -17,8 +18,10 @@ public:
     /// @brief Makes the frontend of one emulated device.
     /// @param device The device; its base address is taken from each request, never from this value.
     /// @param lineup The line-up served, read at each request.
+    /// @param streams The viewer stream role; it outlives the frontend.
+    /// @param recordings The recording stream role; it outlives the frontend.
     /// @param logger The logger of the host.
-    HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup, application::ChannelStreams& streams,
+    HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup, application::ChannelStreams& streams, application::RecordingLeases& recordings,
         std::shared_ptr<spdlog::logger> logger);
 
     ~HdHomeRunFrontend() override;
@@ -37,6 +40,7 @@ private:
     DeviceIdentity device_;
     const application::LineupSource& lineup_;
     application::ChannelStreams& streams_;
+    application::RecordingLeases& recordings_;
     HdHomeRunDocuments documents_;
 };
 

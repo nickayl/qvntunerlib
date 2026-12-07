@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "delivery/json_text.hpp"
+#include "delivery/recording_lease_documents.hpp"
 
 namespace qvn::delivery {
 
@@ -28,10 +29,10 @@ std::string refused(std::string_view code)
 } // namespace
 
 NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup,
-    application::ScanControl& scans, std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
+    application::ScanControl& scans, application::RecordingLeases& recordings, std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
     std::shared_ptr<spdlog::logger> logger,
     std::chrono::milliseconds signal_pace)
-    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), token_(std::move(token)), signal_(signal),
+    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), recordings_(recordings), token_(std::move(token)), signal_(signal),
       devices_(devices), signal_pace_(signal_pace)
 {
 }
@@ -98,6 +99,46 @@ void NativeApiFrontend::mount(httplib::Server& server)
             return sink.write(event.data(), event.size());
         });
     });
+    server.Get("/api/v1/recordings/leases", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!permits_recordings(request, response)) {
+            return;
+        }
+        std::string document = "[";
+        for (const auto& lease : recordings_.list()) {
+            if (document.size() > 1) {
+                document += ',';
+            }
+            document += RecordingLeaseDocuments().render(lease);
+        }
+        document += ']';
+        response.set_content(document, json);
+    });
+    server.Post("/api/v1/recordings/leases", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!permits_recordings(request, response)) {
+            return;
+        }
+        const RecordingLeaseDocuments documents;
+        const auto channel = documents.channel(request.body);
+        if (!channel) {
+            response.status = httplib::StatusCode::BadRequest_400;
+            response.set_content(refused("recording.invalid"), json);
+            return;
+        }
+        const auto lease = recordings_.take(*channel);
+        if (!lease) {
+            documents.refuse(lease.error(), response);
+            return;
+        }
+        response.status = httplib::StatusCode::Created_201;
+        response.set_content(documents.render(*lease), json);
+    });
+    server.Delete(R"(/api/v1/recordings/leases/([^/]+))", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!permits_recordings(request, response)) {
+            return;
+        }
+        static_cast<void>(recordings_.release(request.matches[1].str()));
+        response.status = httplib::StatusCode::NoContent_204;
+    });
     server.Get("/api/v1/scan", [this](const httplib::Request&, httplib::Response& response) {
         response.set_content(described(scans_.status()), json);
     });
@@ -139,8 +180,27 @@ std::string NativeApiFrontend::signal_document() const
     return document;
 }
 
+bool NativeApiFrontend::permits_recordings(const httplib::Request& request, httplib::Response& response) const
+{
+    response.set_header("Cache-Control", "no-store");
+    if (token_.empty() || !recordings_.available()) {
+        response.status = httplib::StatusCode::Forbidden_403;
+        response.set_content(refused("recording.disabled"), json);
+        return false;
+    }
+    if (!carries_token(request)) {
+        response.status = httplib::StatusCode::Unauthorized_401;
+        response.set_content(refused("token.invalid"), json);
+        return false;
+    }
+    return true;
+}
+
 bool NativeApiFrontend::carries_token(const httplib::Request& request) const
 {
+    if (request.get_header_value_count("Authorization") != 1) {
+        return false;
+    }
     const std::string sent = request.get_header_value("Authorization");
     if (token_.empty() || sent.size() != bearer.size() + token_.size() || !sent.starts_with(bearer)) {
         return false;

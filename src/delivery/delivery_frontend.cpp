@@ -30,7 +30,9 @@ std::expected<std::uint16_t, FrontendError> DeliveryFrontend::start(const std::s
 #endif
     });
     server_.set_logger([this](const httplib::Request& request, const httplib::Response& response) {
-        logger_->debug("{} {} {} -> {}", name(), request.method, request.path, response.status);
+        const std::string_view path = request.path.starts_with("/api/v1/recordings/leases/")
+            ? "/api/v1/recordings/leases/<id>" : std::string_view(request.path);
+        logger_->debug("{} {} {} -> {}", name(), request.method, path, response.status);
     });
     mount(server_);
 

@@ -21,6 +21,12 @@ enum class ChannelOpenError {
     no_signal,
     /// @brief The tuner failed for a reason this build does not name.
     failed,
+    /// @brief The lease is absent, released or expired.
+    lease_unknown,
+    /// @brief The lease holds a different channel.
+    lease_channel_mismatch,
+    /// @brief The host does not offer recording leases.
+    recording_disabled,
 };
 
 /// @brief Gets the stable code of a channel refusal.
@@ -35,6 +41,12 @@ enum class ChannelOpenError {
         return "tuner.busy";
     case ChannelOpenError::no_signal:
         return "tuner.no_signal";
+    case ChannelOpenError::lease_unknown:
+        return "lease.unknown";
+    case ChannelOpenError::lease_channel_mismatch:
+        return "lease.channel_mismatch";
+    case ChannelOpenError::recording_disabled:
+        return "recording.disabled";
     case ChannelOpenError::failed:
         return "tuner.failed";
     }

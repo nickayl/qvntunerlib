@@ -1,4 +1,6 @@
 #include <chrono>
+#include <atomic>
+#include <thread>
 #include <cstdint>
 #include <memory>
 #include <algorithm>
@@ -93,8 +95,21 @@ Channel channel(std::uint32_t number, std::uint16_t service, std::shared_ptr<con
     return Channel{NumberedService{ScannedService{1, 1, ServiceId(service), std::nullopt, "n"}, number}, std::move(carrier)};
 }
 
+class SequenceIds final : public RecordingLeaseIds {
+public:
+    std::optional<std::array<std::uint8_t, 16>> next() override
+    {
+        std::array<std::uint8_t, 16> bytes{};
+        bytes.back() = ++counter_;
+        return bytes;
+    }
+private:
+    std::uint8_t counter_ = 0;
+};
+
 struct Rig {
-    explicit Rig(std::size_t tuner_count = 1, std::size_t backlog = 1024) : sharing(tuner_count), streams(lineup, sharing, factory, backlog)
+    explicit Rig(std::size_t tuner_count = 1, std::size_t backlog = 1024, TunedChannelStreams::Now now = TunedChannelStreams::Clock::now)
+        : sharing(tuner_count, 200ms), streams(lineup, sharing, factory, ids, backlog, std::move(now))
     {
         lineup.replace({channel(1, 1, first), channel(2, 2, first), channel(3, 3, second)});
     }
@@ -107,6 +122,7 @@ struct Rig {
     FakeFactory factory{tuners};
     Lineup lineup;
     MultiplexSharing sharing;
+    SequenceIds ids;
     TunedChannelStreams streams;
 };
 
@@ -252,4 +268,91 @@ TEST_CASE("A line-up leaves out a channel without a carrier and the second of tw
     REQUIRE(rig.lineup.services().size() == 1);
     CHECK(rig.lineup.channel(5)->numbered.service.service == ServiceId(1));
     CHECK_FALSE(rig.lineup.channel(6).has_value());
+}
+TEST_CASE("A recording lease holds its multiplex and keeps same-multiplex viewers", "[application][recordings]")
+{
+    Rig rig;
+    const auto viewer = rig.streams.open(1);
+    REQUIRE(viewer);
+    const auto lease = rig.streams.take(2);
+    REQUIRE(lease);
+    CHECK(lease->channel == 2);
+    CHECK(lease->tuner == 0);
+    REQUIRE(lease->id.size() == 32);
+    CHECK(std::ranges::all_of(lease->id, [](char digit) {
+        return (digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f');
+    }));
+    CHECK(refusal_of(rig.streams.take(3)) == ChannelOpenError::tuner_busy);
+    CHECK(refusal_of(rig.streams.open(1, lease->id)) == ChannelOpenError::lease_channel_mismatch);
+    const auto recording = rig.streams.open(2, lease->id);
+    REQUIRE(recording);
+    rig.publish({1, 2, 1, 2});
+    CHECK((*viewer)->read(0ms).value() == std::vector<std::uint8_t>{1, 1});
+    CHECK((*recording)->read(0ms).value() == std::vector<std::uint8_t>{2, 2});
+    CHECK(rig.tuners.started.size() == 1);
+    REQUIRE(rig.streams.release(lease->id));
+    CHECK(refusal_of(rig.streams.release(lease->id)) == ChannelOpenError::lease_unknown);
+    CHECK(refusal_of((*recording)->read(0ms)) == StreamEnd::source_ended);
+    rig.publish({1});
+    CHECK((*viewer)->read(0ms).value() == std::vector<std::uint8_t>{1});
+}
+
+TEST_CASE("Taking a recording lease stops a viewer on another multiplex before opening the recording", "[application][recordings]")
+{
+    Rig rig;
+    const auto viewer = rig.streams.open(1);
+    REQUIRE(viewer);
+    const auto lease = rig.streams.take(3);
+    REQUIRE(lease);
+    CHECK(rig.tuners.stopped == std::vector<std::uint64_t>{546'000'000});
+    CHECK(refusal_of((*viewer)->read(0ms)) == StreamEnd::source_ended);
+    const auto recording = rig.streams.open(3, lease->id);
+    REQUIRE(recording);
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000, 682'000'000});
+    CHECK(refusal_of(rig.streams.open(1)) == ChannelOpenError::tuner_busy);
+    REQUIRE(rig.streams.release(lease->id));
+    CHECK(rig.tuners.stopped == std::vector<std::uint64_t>{546'000'000, 682'000'000});
+    CHECK(refusal_of((*recording)->read(0ms)) == StreamEnd::source_ended);
+    CHECK(rig.sharing.reserve().has_value());
+}
+
+TEST_CASE("An unstarted recording claim expires at sixty seconds but an opened recording does not", "[application][recordings]")
+{
+    std::atomic<int> seconds{0};
+    Rig rig(1, 1024, [&] { return TunedChannelStreams::Clock::time_point(std::chrono::seconds(seconds.load())); });
+    CHECK(refusal_of(rig.streams.take(0)) == ChannelOpenError::unknown_channel);
+    const auto first = rig.streams.take(1);
+    REQUIRE(first);
+    seconds = 59;
+    REQUIRE(rig.streams.list().size() == 1);
+    CHECK(refusal_of(rig.streams.take(3)) == ChannelOpenError::tuner_busy);
+    seconds = 60;
+    CHECK(rig.streams.list().empty());
+    CHECK(refusal_of(rig.streams.open(1, first->id)) == ChannelOpenError::lease_unknown);
+    const auto second = rig.streams.take(3);
+    REQUIRE(second);
+    CHECK(second->id != first->id);
+    seconds = 119;
+    const auto active = rig.streams.open(3, second->id);
+    REQUIRE(active);
+    seconds = 300;
+    REQUIRE(rig.streams.list().size() == 1);
+    CHECK(rig.streams.list().front().id == second->id);
+    CHECK(refusal_of(rig.streams.take(1)) == ChannelOpenError::tuner_busy);
+}
+
+TEST_CASE("Concurrent expiry and open at the deadline cannot reclaim an expired recording", "[application][recordings]")
+{
+    std::atomic<int> seconds{0};
+    Rig rig(1, 1024, [&] { return TunedChannelStreams::Clock::time_point(std::chrono::seconds(seconds.load())); });
+    const auto lease = rig.streams.take(1);
+    REQUIRE(lease);
+    seconds = 60;
+    std::atomic<bool> expired{false};
+    std::jthread listing([&] { expired = rig.streams.list().empty(); });
+    const auto opened = rig.streams.open(1, lease->id);
+    listing.join();
+    CHECK(expired);
+    CHECK(refusal_of(opened) == ChannelOpenError::lease_unknown);
+    CHECK(rig.sharing.reserve().has_value());
 }

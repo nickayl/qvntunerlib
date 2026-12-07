@@ -1,8 +1,13 @@
 #include "application/tuned_channel_streams.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
+#include <optional>
 #include <utility>
+#include <variant>
+
 
 namespace qvn::application {
 
@@ -22,37 +27,63 @@ namespace {
     return ChannelOpenError::failed;
 }
 
+[[nodiscard]] std::string encode_id(const std::array<std::uint8_t, 16>& bytes)
+{
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::string id;
+    id.reserve(32);
+    for (const auto byte : bytes) {
+        id += hex[byte >> 4];
+        id += hex[byte & 0x0f];
+    }
+    return id;
+}
+
 } // namespace
 
-// One tuner locked to one multiplex, for as long as a viewer holds it.
+/// @brief One physical reception, shared by holders of the same multiplex.
 class TunedChannelStreams::Reception final {
 public:
     Reception(MultiplexKey tuned_to, std::size_t backlog) : key(tuned_to), packets(backlog) {}
+    ~Reception() { stop(); }
 
-    ~Reception()
+    void stop()
     {
         if (stream) {
             stream->stop();
+            stream.reset();
         }
+        packets.close();
     }
 
     MultiplexKey key;
     PacketFanOut packets;
-    // After the fan-out: the stream publishes into it until destroyed.
     std::unique_ptr<MultiplexStream> stream;
+};
+
+/// @brief A claim preserves the channel's carrier even when the line-up changes.
+struct TunedChannelStreams::Recording {
+    Recording(RecordingLease descriptor, Channel recorded, Lease<RecordingClaim> held, Clock::time_point expiry)
+        : info(std::move(descriptor)), channel(std::move(recorded)), lease(std::move(held)), deadline(expiry) {}
+
+    RecordingLease info;
+    Channel channel;
+    std::optional<Lease<RecordingClaim>> lease;
+    Clock::time_point deadline;
+    bool streamed = false;
+    std::atomic<bool> released = false;
 };
 
 class TunedChannelStreams::Stream final : public ChannelStream {
 public:
-    Stream(TunedChannelStreams& owner, Lease<ViewerClaim> lease, std::shared_ptr<Reception> reception,
-        std::shared_ptr<PacketFanOut::Reader> reader, std::unique_ptr<ServiceFilter> filter)
-        : owner_(owner), lease_(std::move(lease)), reception_(std::move(reception)), reader_(std::move(reader)), filter_(std::move(filter))
-    {
-    }
+    using Claim = std::variant<Lease<ViewerClaim>, std::shared_ptr<Recording>>;
+
+    Stream(TunedChannelStreams& owner, Claim claim, std::shared_ptr<Reception> reception, std::unique_ptr<ServiceFilter> filter)
+        : owner_(owner), claim_(std::move(claim)), reception_(std::move(reception)), reader_(reception_->packets.subscribe()),
+          filter_(std::move(filter)) {}
 
     ~Stream() override
     {
-        // The tuner stops before another viewer can be given it.
         const std::scoped_lock lock(owner_.mutex_);
         reader_.reset();
         reception_.reset();
@@ -60,14 +91,17 @@ public:
 
     std::expected<std::vector<std::uint8_t>, StreamEnd> read(std::chrono::milliseconds wait) override
     {
-        const auto until = std::chrono::steady_clock::now() + wait;
+        const auto until = Clock::now() + wait;
         std::vector<std::uint8_t> kept;
         for (;;) {
-            if (lease_.revoked()) {
+            if (revoked()) {
                 return std::unexpected(StreamEnd::source_ended);
             }
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now());
             const auto packets = reader_->read(std::max(left, std::chrono::milliseconds::zero()));
+            if (revoked()) {
+                return std::unexpected(StreamEnd::source_ended);
+            }
             if (!packets) {
                 return std::unexpected(packets.error());
             }
@@ -75,27 +109,40 @@ public:
             if (!kept.empty()) {
                 return kept;
             }
-            if (std::chrono::steady_clock::now() >= until) {
+            if (Clock::now() >= until) {
                 return std::unexpected(StreamEnd::idle);
             }
         }
     }
 
 private:
+    [[nodiscard]] bool revoked() const
+    {
+        if (const auto* viewer = std::get_if<Lease<ViewerClaim>>(&claim_)) {
+            return viewer->revoked();
+        }
+        return std::get<std::shared_ptr<Recording>>(claim_)->released.load();
+    }
+
     TunedChannelStreams& owner_;
-    Lease<ViewerClaim> lease_;
+    Claim claim_;
     std::shared_ptr<Reception> reception_;
     std::shared_ptr<PacketFanOut::Reader> reader_;
     std::unique_ptr<ServiceFilter> filter_;
 };
 
 TunedChannelStreams::TunedChannelStreams(const Lineup& lineup, MultiplexSharing& sharing, ReceptionFactory& factory,
-    std::size_t viewer_backlog)
-    : lineup_(lineup), sharing_(sharing), factory_(factory), viewer_backlog_(viewer_backlog)
+    RecordingLeaseIds& ids, std::size_t viewer_backlog, Now now)
+    : lineup_(lineup), sharing_(sharing), factory_(factory), ids_(ids), viewer_backlog_(viewer_backlog), now_(std::move(now)),
+      reaper_([this](std::stop_token stop) { reap(stop); })
 {
 }
 
-TunedChannelStreams::~TunedChannelStreams() = default;
+TunedChannelStreams::~TunedChannelStreams()
+{
+    reaper_.request_stop();
+    reaper_.join();
+}
 
 std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStreams::open(std::uint32_t number)
 {
@@ -103,34 +150,206 @@ std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStre
     if (!channel) {
         return std::unexpected(ChannelOpenError::unknown_channel);
     }
-    const MultiplexKey key = MultiplexKeyReader().read(*channel->carrier);
-    auto lease = sharing_.lease<ViewerClaim>(key);
+
+    const std::scoped_lock lock(mutex_);
+    expire();
+    auto lease = sharing_.lease<ViewerClaim>(MultiplexKeyReader().read(*channel->carrier));
     if (!lease) {
         return std::unexpected(ChannelOpenError::tuner_busy);
     }
 
-    const std::scoped_lock lock(mutex_);
-    if (receptions_.size() <= lease->tuner()) {
-        receptions_.resize(lease->tuner() + 1);
-    }
-    std::shared_ptr<Reception> reception = receptions_[lease->tuner()].lock();
-    if (reception && !(reception->key == key)) {
-        // Viewers whose lease was revoked still hold the tuner: it is taken from them now.
-        reception->stream->stop();
-        reception.reset();
-    }
+    auto reception = receive(*channel, lease->tuner());
     if (!reception) {
-        reception = std::make_shared<Reception>(key, viewer_backlog_);
-        reception->stream = factory_.stream(lease->tuner(), reception->packets);
-        if (const auto started = reception->stream->start(*channel->carrier); !started) {
-            return std::unexpected(refusal_of(started.error()));
-        }
-        receptions_[lease->tuner()] = reception;
+        return std::unexpected(reception.error());
+    }
+    auto filter = factory_.filter(channel->numbered.service.service);
+    if (!filter) {
+        return std::unexpected(ChannelOpenError::failed);
+    }
+    return std::make_unique<Stream>(*this, std::move(*lease), std::move(*reception), std::move(filter));
+}
+
+std::expected<RecordingLease, ChannelOpenError> TunedChannelStreams::take(std::uint32_t number)
+{
+    const auto channel = lineup_.channel(number);
+    if (!channel) {
+        return std::unexpected(ChannelOpenError::unknown_channel);
+    }
+    const std::scoped_lock lock(mutex_);
+    expire();
+    const auto bits = ids_.next();
+    if (!bits) {
+        return std::unexpected(ChannelOpenError::failed);
+    }
+    auto id = encode_id(*bits);
+    if (find_recording(id) != recordings_.end()) {
+        return std::unexpected(ChannelOpenError::failed);
     }
 
-    auto reader = reception->packets.subscribe();
-    return std::make_unique<Stream>(*this, std::move(*lease), std::move(reception), std::move(reader),
-        factory_.filter(channel->numbered.service.service));
+    const auto key = MultiplexKeyReader().read(*channel->carrier);
+    auto lease = sharing_.lease<RecordingClaim>(key);
+    if (!lease) {
+        return std::unexpected(ChannelOpenError::tuner_busy);
+    }
+    stop_previous(lease->tuner(), key);
+    RecordingLease info{std::move(id), number, lease->tuner()};
+    auto recording = std::make_shared<Recording>(info, *channel, std::move(*lease), now_() + std::chrono::seconds(60));
+    recordings_.emplace(info.id, std::move(recording));
+    wake();
+    return info;
+}
+
+std::expected<void, ChannelOpenError> TunedChannelStreams::release(std::string_view id)
+{
+    const std::scoped_lock lock(mutex_);
+    expire();
+    const auto found = find_recording(id);
+    if (found == recordings_.end()) {
+        return std::unexpected(ChannelOpenError::lease_unknown);
+    }
+    release_recording(found);
+    wake();
+    return {};
+}
+
+std::vector<RecordingLease> TunedChannelStreams::list()
+{
+    const std::scoped_lock lock(mutex_);
+    expire();
+    std::vector<RecordingLease> result;
+    result.reserve(recordings_.size());
+    for (const auto& [id, recording] : recordings_) {
+        result.push_back(recording->info);
+    }
+    return result;
+}
+
+std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStreams::open(std::uint32_t number, std::string_view id)
+{
+    const std::scoped_lock lock(mutex_);
+    expire();
+    const auto found = find_recording(id);
+    if (found == recordings_.end()) {
+        return std::unexpected(ChannelOpenError::lease_unknown);
+    }
+    const auto& recording = found->second;
+    if (recording->info.channel != number) {
+        return std::unexpected(ChannelOpenError::lease_channel_mismatch);
+    }
+    auto reception = receive(recording->channel, recording->info.tuner);
+    if (!reception) {
+        return std::unexpected(reception.error());
+    }
+    auto filter = factory_.filter(recording->channel.numbered.service.service);
+    if (!filter) {
+        return std::unexpected(ChannelOpenError::failed);
+    }
+    auto stream = std::make_unique<Stream>(*this, recording, std::move(*reception), std::move(filter));
+    recording->streamed = true;
+    wake();
+    return stream;
+}
+
+std::expected<std::shared_ptr<TunedChannelStreams::Reception>, ChannelOpenError> TunedChannelStreams::receive(const Channel& channel,
+    std::size_t tuner)
+{
+    const auto key = MultiplexKeyReader().read(*channel.carrier);
+    stop_previous(tuner, key);
+    if (receptions_.size() <= tuner) {
+        receptions_.resize(tuner + 1);
+    }
+    if (auto existing = receptions_[tuner].lock()) {
+        return existing;
+    }
+    auto reception = std::make_shared<Reception>(key, viewer_backlog_);
+    reception->stream = factory_.stream(tuner, reception->packets);
+    if (const auto started = reception->stream->start(*channel.carrier); !started) {
+        return std::unexpected(refusal_of(started.error()));
+    }
+    receptions_[tuner] = reception;
+    return reception;
+}
+
+void TunedChannelStreams::stop_previous(std::size_t tuner, const MultiplexKey& key)
+{
+    if (tuner < receptions_.size()) {
+        if (auto previous = receptions_[tuner].lock(); previous && previous->key != key) {
+            previous->stop();
+            receptions_[tuner].reset();
+        }
+    }
+}
+
+TunedChannelStreams::Recordings::iterator TunedChannelStreams::find_recording(std::string_view id)
+{
+    if (id.size() != 32) {
+        return recordings_.end();
+    }
+    auto found = recordings_.end();
+    for (auto at = recordings_.begin(); at != recordings_.end(); ++at) {
+        unsigned difference = 0;
+        for (std::size_t digit = 0; digit < 32; ++digit) {
+            difference |= static_cast<unsigned>(at->first[digit] ^ id[digit]);
+        }
+        if (difference == 0) {
+            found = at;
+        }
+    }
+    return found;
+}
+
+void TunedChannelStreams::release_recording(Recordings::iterator found)
+{
+    auto recording = found->second;
+    recording->released.store(true);
+
+    const auto tuner = recording->info.tuner;
+    if (sharing_.last(*recording->lease) && tuner < receptions_.size()) {
+        if (auto reception = receptions_[tuner].lock()) {
+            reception->stop();
+        }
+        receptions_[tuner].reset();
+    }
+    recording->lease.reset();
+    recordings_.erase(found);
+}
+
+void TunedChannelStreams::expire()
+{
+    const auto now = now_();
+    for (auto at = recordings_.begin(); at != recordings_.end();) {
+        const auto current = at++;
+        if (!current->second->streamed && current->second->deadline <= now) {
+            release_recording(current);
+        }
+    }
+}
+
+void TunedChannelStreams::wake()
+{
+    ++generation_;
+    changed_.notify_all();
+}
+
+void TunedChannelStreams::reap(std::stop_token stop)
+{
+    std::unique_lock lock(mutex_);
+    while (!stop.stop_requested()) {
+        expire();
+        auto latest = Clock::time_point::max();
+        for (const auto& [id, recording] : recordings_) {
+            if (!recording->streamed) {
+                latest = std::min(latest, recording->deadline);
+            }
+        }
+        const auto generation = generation_;
+        const auto changed = [&] { return generation_ != generation; };
+        if (latest == Clock::time_point::max()) {
+            changed_.wait(lock, stop, changed);
+        } else {
+            changed_.wait_for(lock, stop, std::max(Clock::duration::zero(), latest - now_()), changed);
+        }
+    }
 }
 
 } // namespace qvn::application

@@ -1,0 +1,25 @@
+{
+  "api": 1,
+  "token": "0123456789abcdef",
+  "lease": "0123456789abcdef0123456789abcdef",
+  "cases": [
+    {"name":"list needs the token","endpoint":"native","method":"GET","path":"/api/v1/recordings/leases","authorized":false,"status":401,"body":"{\"code\":\"token.invalid\"}"},
+    {"name":"initial list","endpoint":"native","method":"GET","path":"/api/v1/recordings/leases","authorized":true,"status":200,"body":"[]"},
+    {"name":"malformed channel","endpoint":"native","method":"POST","path":"/api/v1/recordings/leases","authorized":true,"requestBody":"{\"channel\":-1}","status":400,"body":"{\"code\":\"recording.invalid\"}"},
+    {"name":"unknown channel","endpoint":"native","method":"POST","path":"/api/v1/recordings/leases","authorized":true,"requestBody":"{\"channel\":999}","status":404,"body":"{\"code\":\"channel.unknown\"}"},
+    {"name":"claim a channel","endpoint":"native","method":"POST","path":"/api/v1/recordings/leases","authorized":true,"requestBody":"{\"channel\":1}","status":201,"body":"{\"lease\":\"0123456789abcdef0123456789abcdef\",\"channel\":1,\"tuner\":0}"},
+    {"name":"list the claim","endpoint":"native","method":"GET","path":"/api/v1/recordings/leases","authorized":true,"status":200,"body":"[{\"lease\":\"0123456789abcdef0123456789abcdef\",\"channel\":1,\"tuner\":0}]"},
+    {"name":"other multiplex held","endpoint":"native","method":"POST","path":"/api/v1/recordings/leases","authorized":true,"requestBody":"{\"channel\":2}","status":409,"body":"{\"code\":\"tuner.busy\"}"},
+    {"name":"unissued lease","endpoint":"hdhomerun","method":"GET","path":"/auto/v1?lease=ffffffffffffffffffffffffffffffff","authorized":false,"status":404,"body":"{\"code\":\"lease.unknown\"}"},
+    {"name":"lease replay on another channel","endpoint":"hdhomerun","method":"GET","path":"/auto/v2?lease=0123456789abcdef0123456789abcdef","authorized":false,"status":409,"body":"{\"code\":\"lease.channel_mismatch\"}"},
+    {"name":"release needs the token","endpoint":"native","method":"DELETE","path":"/api/v1/recordings/leases/0123456789abcdef0123456789abcdef","authorized":false,"status":401,"body":"{\"code\":\"token.invalid\"}"},
+    {"name":"release","endpoint":"native","method":"DELETE","path":"/api/v1/recordings/leases/0123456789abcdef0123456789abcdef","authorized":true,"status":204,"body":""},
+    {"name":"release replay","endpoint":"native","method":"DELETE","path":"/api/v1/recordings/leases/0123456789abcdef0123456789abcdef","authorized":true,"status":204,"body":""},
+    {"name":"released lease","endpoint":"hdhomerun","method":"GET","path":"/auto/v1?lease=0123456789abcdef0123456789abcdef","authorized":false,"status":404,"body":"{\"code\":\"lease.unknown\"}"}
+  ],
+  "disabled": [
+    {"method":"GET","path":"/api/v1/recordings/leases","status":403,"body":"{\"code\":\"recording.disabled\"}"},
+    {"method":"POST","path":"/api/v1/recordings/leases","requestBody":"{\"channel\":1}","status":403,"body":"{\"code\":\"recording.disabled\"}"},
+    {"method":"DELETE","path":"/api/v1/recordings/leases/0123456789abcdef0123456789abcdef","status":403,"body":"{\"code\":\"recording.disabled\"}"}
+  ]
+}

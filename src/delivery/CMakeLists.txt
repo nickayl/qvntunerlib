@@ -6,6 +6,7 @@ FetchContent_Declare(httplib
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(httplib)
 find_package(spdlog CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(qvn_delivery STATIC
     delivery_frontend.cpp
@@ -15,11 +16,13 @@ add_library(qvn_delivery STATIC
     hdhomerun_frontend.cpp
     json_text.cpp
     native_api_frontend.cpp
+    system_recording_lease_ids.cpp
+    recording_lease_documents.cpp
     udp_socket.cpp)
 if(WIN32)
-    target_link_libraries(qvn_delivery PUBLIC ws2_32)
+    target_link_libraries(qvn_delivery PUBLIC ws2_32 PRIVATE bcrypt)
 endif()
 add_library(qvn::delivery ALIAS qvn_delivery)
 target_include_directories(qvn_delivery PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(qvn_delivery PUBLIC qvn::application httplib::httplib spdlog::spdlog)
+target_link_libraries(qvn_delivery PUBLIC qvn::application httplib::httplib spdlog::spdlog PRIVATE nlohmann_json::nlohmann_json)
 qvn_target_warnings(qvn_delivery)

@@ -60,7 +60,7 @@ public:
 // One served interface over what a case sets.
 struct Served {
     Served(std::string token, std::size_t tuners)
-        : signal(tuners), api(guide, lineup, scans, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"))
+        : signal(tuners), api(guide, lineup, scans, recordings, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"))
     {
         port = api.start("127.0.0.1", 0).value();
     }
@@ -78,6 +78,7 @@ struct Served {
     ScriptedScans scans;
     SignalBoard signal;
     ListedDevices devices;
+    DisabledRecordingLeases recordings;
     NativeApiFrontend api;
     std::uint16_t port = 0;
 };

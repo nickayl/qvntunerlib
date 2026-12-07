@@ -9,5 +9,6 @@ qvn_add_tests(qvn_delivery_tests
         hdhomerun_frontend_tests.cpp
         native_api_cases_tests.cpp
         native_api_frontend_tests.cpp
+        recording_lease_frontend_tests.cpp
     LIBS qvn::delivery nlohmann_json::nlohmann_json)
 target_compile_definitions(qvn_delivery_tests PRIVATE QVN_CONTRACT_DIR="${PROJECT_SOURCE_DIR}/tests/contract")

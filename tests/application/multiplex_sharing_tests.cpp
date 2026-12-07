@@ -24,7 +24,7 @@ MultiplexKey mux(std::uint64_t hertz, std::optional<Plp> plp = std::nullopt)
 
 TEST_CASE("Two viewers of one multiplex share one tuner", "[application][sharing]")
 {
-    MultiplexSharing sharing(2);
+    MultiplexSharing sharing(2, std::chrono::milliseconds(200));
 
     const auto first = sharing.lease<ViewerClaim>(mux(546'000'000));
     const auto second = sharing.lease<ViewerClaim>(mux(546'000'000));
@@ -37,7 +37,7 @@ TEST_CASE("Two viewers of one multiplex share one tuner", "[application][sharing
 
 TEST_CASE("The same carrier on another pipe is another multiplex", "[application][sharing]")
 {
-    MultiplexSharing sharing(2);
+    MultiplexSharing sharing(2, std::chrono::milliseconds(200));
 
     const auto base = sharing.lease<ViewerClaim>(mux(546'000'000, Plp::from(0).value()));
     const auto other = sharing.lease<ViewerClaim>(mux(546'000'000, Plp::from(1).value()));
@@ -49,7 +49,7 @@ TEST_CASE("The same carrier on another pipe is another multiplex", "[application
 
 TEST_CASE("A viewer is refused when every tuner is locked elsewhere, and keeps no share", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     const auto holder = sharing.lease<ViewerClaim>(mux(546'000'000));
 
     const auto refused = sharing.lease<ViewerClaim>(mux(522'000'000));
@@ -63,7 +63,7 @@ TEST_CASE("A viewer is refused when every tuner is locked elsewhere, and keeps n
 
 TEST_CASE("A recording takes the tuner viewers hold, and every one of them is told", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     const auto first = sharing.lease<ViewerClaim>(mux(546'000'000));
     const auto second = sharing.lease<ViewerClaim>(mux(546'000'000));
 
@@ -78,7 +78,7 @@ TEST_CASE("A recording takes the tuner viewers hold, and every one of them is to
 
 TEST_CASE("A recording never takes a tuner another recording holds", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     const auto running = sharing.lease<RecordingClaim>(mux(546'000'000));
     const auto watching = sharing.lease<ViewerClaim>(mux(546'000'000));
 
@@ -91,7 +91,7 @@ TEST_CASE("A recording never takes a tuner another recording holds", "[applicati
 
 TEST_CASE("A revoked viewer that leaves late does not free the recording's tuner", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     auto viewer = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
     const auto recording = sharing.lease<RecordingClaim>(mux(522'000'000));
 
@@ -103,7 +103,7 @@ TEST_CASE("A revoked viewer that leaves late does not free the recording's tuner
 
 TEST_CASE("The tuner is free once its last holder leaves, in any order", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     auto first = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
     auto second = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
 
@@ -117,7 +117,7 @@ TEST_CASE("The tuner is free once its last holder leaves, in any order", "[appli
 
 TEST_CASE("A moved lease releases once", "[application][sharing]")
 {
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
     {
         auto lease = sharing.lease<ViewerClaim>(mux(546'000'000)).value();
         auto moved = std::move(lease);
@@ -131,7 +131,7 @@ TEST_CASE("A moved lease releases once", "[application][sharing]")
 
 TEST_CASE("No tuner leases nothing", "[application][sharing]")
 {
-    MultiplexSharing sharing(0);
+    MultiplexSharing sharing(0, std::chrono::milliseconds(200));
 
     CHECK(refusal_of(sharing.lease<ViewerClaim>(mux(546'000'000))) == LeaseError::tuner_busy);
     CHECK(refusal_of(sharing.lease<RecordingClaim>(mux(546'000'000))) == LeaseError::tuner_busy);
@@ -140,7 +140,7 @@ TEST_CASE("No tuner leases nothing", "[application][sharing]")
 
 TEST_CASE("Many threads leasing and leaving leave every tuner free", "[application][sharing]")
 {
-    MultiplexSharing sharing(2);
+    MultiplexSharing sharing(2, std::chrono::milliseconds(200));
     {
         std::vector<std::jthread> workers;
         for (int worker = 0; worker < 8; ++worker) {
@@ -167,7 +167,7 @@ TEST_CASE("One satellite frequency on two polarisations is two multiplexes", "[a
     const auto transponder = Frequency::from_hertz(11'766'000'000).value();
     const auto horizontal = MultiplexKeyReader().read(SatelliteMultiplex(transponder, Polarisation::horizontal, 29'900'000, true));
     const auto vertical = MultiplexKeyReader().read(SatelliteMultiplex(transponder, Polarisation::vertical, 29'900'000, true));
-    MultiplexSharing sharing(1);
+    MultiplexSharing sharing(1, std::chrono::milliseconds(200));
 
     const auto first = sharing.lease<ViewerClaim>(horizontal);
 
@@ -175,4 +175,51 @@ TEST_CASE("One satellite frequency on two polarisations is two multiplexes", "[a
     CHECK(horizontal != vertical);
     CHECK_FALSE(sharing.lease<ViewerClaim>(vertical).has_value());
     CHECK(sharing.lease<ViewerClaim>(horizontal).has_value());
+}
+TEST_CASE("A recording waits for a revoked scan to close before holding its tuner", "[application][sharing][recordings]")
+{
+    using namespace std::chrono_literals;
+    MultiplexSharing sharing(1, 500ms);
+    auto scan = std::make_optional(sharing.reserve().value());
+    std::atomic<bool> acquired{false};
+    std::atomic<bool> finished{false};
+    std::jthread recording([&] {
+        const auto held = sharing.lease<RecordingClaim>(mux(546'000'000));
+        acquired = held.has_value();
+        finished = true;
+        while (held && acquired) {
+            std::this_thread::yield();
+        }
+    });
+    const auto until = std::chrono::steady_clock::now() + 100ms;
+    while (!scan->revoked() && std::chrono::steady_clock::now() < until) {
+        std::this_thread::yield();
+    }
+    CHECK(scan->revoked());
+    CHECK_FALSE(finished);
+    CHECK_FALSE(sharing.locked_to(0));
+    CHECK_FALSE(sharing.reserve());
+    scan.reset();
+    const auto handoff = std::chrono::steady_clock::now() + 1s;
+    while (!finished && std::chrono::steady_clock::now() < handoff) {
+        std::this_thread::yield();
+    }
+    CHECK(finished);
+    CHECK(acquired);
+    CHECK(sharing.locked_to(0) == mux(546'000'000));
+    acquired = false;
+    recording.join();
+}
+
+TEST_CASE("A scan that closes too late is never retuned underneath", "[application][sharing][recordings]")
+{
+    using namespace std::chrono_literals;
+    MultiplexSharing sharing(1, 20ms);
+    auto scan = sharing.reserve();
+    REQUIRE(scan);
+    const auto recording = sharing.lease<RecordingClaim>(mux(546'000'000));
+    REQUIRE_FALSE(recording);
+    CHECK(recording.error() == LeaseError::tuner_busy);
+    CHECK(scan->revoked());
+    CHECK_FALSE(sharing.locked_to(0));
 }

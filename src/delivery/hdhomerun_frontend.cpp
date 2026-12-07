@@ -5,6 +5,7 @@
 #include <charconv>
 #include <chrono>
 #include <utility>
+#include "delivery/recording_lease_documents.hpp"
 
 namespace qvn::delivery {
 
@@ -18,8 +19,8 @@ constexpr std::chrono::milliseconds longest_read{1000};
 } // namespace
 
 HdHomeRunFrontend::HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup,
-    application::ChannelStreams& streams, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup), streams_(streams)
+    application::ChannelStreams& streams, application::RecordingLeases& recordings, std::shared_ptr<spdlog::logger> logger)
+    : DeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup), streams_(streams), recordings_(recordings)
 {
 }
 
@@ -51,12 +52,28 @@ void HdHomeRunFrontend::mount(httplib::Server& server)
     server.Get("/lineup_status.json", [](const httplib::Request&, httplib::Response& response) {
         response.set_content(R"({"ScanInProgress":0,"ScanPossible":1,"Source":"Antenna","SourceList":["Antenna"]})", json);
     });
-    server.Get(R"(/auto/v(\d{1,5}))", [this](const httplib::Request& request, httplib::Response& response) {
+    server.Get(R"(/auto/v(\d{1,10}))", [this](const httplib::Request& request, httplib::Response& response) {
         const std::string digits = request.matches[1];
         std::uint32_t number = 0;
-        std::from_chars(digits.data(), digits.data() + digits.size(), number);
-        auto opened = streams_.open(number);
+        const bool recording = request.has_param("lease");
+        if ((!recording && digits.size() > 5) || std::from_chars(digits.data(), digits.data() + digits.size(), number).ec != std::errc{}) {
+            response.status = httplib::StatusCode::NotFound_404;
+            return;
+        }
+        const auto query = std::string_view(request.target).substr(request.target.find('?') + 1);
+        if (recording && (request.get_param_value_count("lease") != 1 || query != "lease=" + request.get_param_value("lease"))) {
+            RecordingLeaseDocuments().refuse(application::ChannelOpenError::lease_unknown, response);
+            return;
+        }
+        auto opened = recording ? recordings_.open(number, request.get_param_value("lease")) : streams_.open(number);
+        if (recording) {
+            response.set_header("Cache-Control", "no-store");
+        }
         if (!opened) {
+            if (recording) {
+                RecordingLeaseDocuments().refuse(opened.error(), response);
+                return;
+            }
             const bool unknown = opened.error() == application::ChannelOpenError::unknown_channel;
             response.status = unknown ? httplib::StatusCode::NotFound_404 : httplib::StatusCode::ServiceUnavailable_503;
             if (opened.error() == application::ChannelOpenError::tuner_busy) {
@@ -66,11 +83,11 @@ void HdHomeRunFrontend::mount(httplib::Server& server)
             return;
         }
 
-        log().info("Channel {} opened for a viewer.", number);
+        log().info("Channel {} opened for a {}.", number, recording ? "recording" : "viewer");
         const auto stream = std::make_shared<std::unique_ptr<application::ChannelStream>>(std::move(*opened));
         response.set_chunked_content_provider(
             transport_stream,
-            [this, stream, number](std::size_t, httplib::DataSink& sink) {
+            [this, stream, number, recording](std::size_t, httplib::DataSink& sink) {
                 auto bytes = (*stream)->read(longest_read);
                 if (bytes) {
                     return sink.write(reinterpret_cast<const char*>(bytes->data()), bytes->size());
@@ -78,14 +95,14 @@ void HdHomeRunFrontend::mount(httplib::Server& server)
                 if (bytes.error() == application::StreamEnd::idle) {
                     return sink.is_writable();
                 }
-                log().info("Channel {} ended for a viewer: {}.", number, application::code_of(bytes.error()));
+                log().info("Channel {} ended for a {}: {}.", number, recording ? "recording" : "viewer", application::code_of(bytes.error()));
                 sink.done();
                 return true;
             },
-            [this, stream, number](bool) {
+            [this, stream, number, recording](bool) {
                 // The tuner goes back when the answer ends, not when the connection does.
                 stream->reset();
-                log().debug("Channel {} released by a viewer.", number);
+                log().debug("Channel {} stream closed for a {}.", number, recording ? "recording" : "viewer");
             });
     });
 }

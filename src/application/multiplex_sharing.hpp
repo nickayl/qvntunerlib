@@ -1,6 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <expected>
 #include <memory>
@@ -102,7 +104,8 @@ class MultiplexSharing final {
 public:
     /// @brief Makes the sharing of a number of tuners.
     /// @param tuners The number of tuners; zero leases nothing.
-    explicit MultiplexSharing(std::size_t tuners);
+    /// @param scan_release_wait How long a recording waits for a revoked scan to close.
+    MultiplexSharing(std::size_t tuners, std::chrono::milliseconds scan_release_wait);
 
     /// @brief Leases a share of a tuner locked, or to be locked, to a multiplex.
     /// @tparam Claim The purpose of the lease.
@@ -117,6 +120,11 @@ public:
         }
         return Lease<Claim>(*this, std::move(*share));
     }
+
+    /// @brief Determines whether a recording is the last holder of its tuner.
+    /// @param lease The recording lease.
+    /// @return True when releasing it would free the tuner.
+    [[nodiscard]] bool last(const Lease<RecordingClaim>& lease) const;
 
     /// @brief Gets the multiplex a tuner is locked to.
     /// @param tuner The zero-based index of the tuner.
@@ -147,6 +155,7 @@ private:
         std::optional<MultiplexKey> multiplex;
         std::vector<Holder> holders;
         bool reserved = false;
+        bool handoff = false;
     };
 
     std::expected<std::shared_ptr<TunerShare>, LeaseError> take(const MultiplexKey& multiplex, bool recording);
@@ -155,7 +164,9 @@ private:
     void release(const TunerShare& share) noexcept;
 
     mutable std::mutex mutex_;
+    std::condition_variable released_;
     std::vector<Slot> slots_;
+    std::chrono::milliseconds scan_release_wait_;
 };
 
 template <typename Claim>
