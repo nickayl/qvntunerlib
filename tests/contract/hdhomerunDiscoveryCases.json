@@ -1,0 +1,32 @@
+{
+  "requests": [
+    {
+      "name": "the wildcard Quven broadcasts",
+      "datagram": "0002000C0104FFFFFFFF0204FFFFFFFF73CC7D8F",
+      "answeredBy": "10AB12CD"
+    }
+  ],
+  "replies": [
+    {
+      "name": "one tuner on a port of its own",
+      "deviceId": "10AB12CD",
+      "tunerCount": 1,
+      "baseUrl": "http://192.168.1.20:5004",
+      "datagram": "00030029010400000001020410AB12CD1001012A18687474703A2F2F3139322E3136382E312E32303A35303034C473B3E9"
+    },
+    {
+      "name": "several tuners on the web port",
+      "deviceId": "1070A1B2",
+      "tunerCount": 4,
+      "baseUrl": "http://10.0.0.7:80",
+      "datagram": "0003002301040000000102041070A1B21001042A12687474703A2F2F31302E302E302E373A38307DEAC29E"
+    },
+    {
+      "name": "the longest address a reply carries",
+      "deviceId": "00000001",
+      "tunerCount": 255,
+      "baseUrl": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:5004",
+      "datagram": "000300900104000000010204000000011001FF2A7F687474703A2F2F616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613A35303034D94FF1B4"
+    }
+  ]
+}

@@ -6,3 +6,4 @@
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.70.0 | MIT | HTTP frontends | fetched by tag at configure time |
 | [spdlog](https://github.com/gabime/spdlog), with [fmt](https://github.com/fmtlib/fmt) | MIT | logging | vcpkg |
 | [Catch2](https://github.com/catchorg/Catch2) 3 | BSL-1.0 | tests only | vcpkg |
+| [JSON for Modern C++](https://github.com/nlohmann/json) | MIT | tests only | vcpkg |
