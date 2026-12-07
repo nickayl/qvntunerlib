@@ -89,6 +89,40 @@ private:
         args.symbol_rate = multiplex.symbol_rate();
         return args;
     }
+
+    ts::ModulationArgs visit(const domain::SatelliteMultiplex& multiplex) override
+    {
+        ts::ModulationArgs args;
+        args.delivery_system = multiplex.second_generation() ? ts::DS_DVB_S2 : ts::DS_DVB_S;
+        args.frequency = multiplex.frequency().hertz();
+        args.symbol_rate = multiplex.symbol_rate();
+        args.polarity = polarity_of(multiplex.polarisation());
+        return args;
+    }
+
+    ts::ModulationArgs visit(const domain::AtscMultiplex& multiplex) override
+    {
+        ts::ModulationArgs args;
+        args.delivery_system = ts::DS_ATSC;
+        args.frequency = multiplex.frequency().hertz();
+        args.modulation = ts::VSB_8;
+        return args;
+    }
+
+    static ts::Polarization polarity_of(domain::Polarisation polarisation)
+    {
+        switch (polarisation) {
+        case domain::Polarisation::horizontal:
+            return ts::POL_HORIZONTAL;
+        case domain::Polarisation::vertical:
+            return ts::POL_VERTICAL;
+        case domain::Polarisation::left:
+            return ts::POL_LEFT;
+        case domain::Polarisation::right:
+            return ts::POL_RIGHT;
+        }
+        return ts::POL_AUTO;
+    }
 };
 
 } // namespace

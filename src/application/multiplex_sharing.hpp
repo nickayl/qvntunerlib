@@ -21,6 +21,8 @@ struct MultiplexKey {
     domain::Frequency frequency;
     /// @brief The pipe of a second-generation multiplex, or none.
     std::optional<domain::Plp> plp;
+    /// @brief The polarisation of a satellite multiplex, or none elsewhere.
+    std::optional<domain::Polarisation> polarisation{};
 
     /// @brief Compares two keys by carrier and pipe.
     [[nodiscard]] friend constexpr bool operator==(const MultiplexKey&, const MultiplexKey&) noexcept = default;
@@ -41,6 +43,13 @@ private:
     }
 
     MultiplexKey visit(const domain::CableMultiplex& multiplex) override { return MultiplexKey{multiplex.frequency(), std::nullopt}; }
+
+    MultiplexKey visit(const domain::SatelliteMultiplex& multiplex) override
+    {
+        return MultiplexKey{multiplex.frequency(), std::nullopt, multiplex.polarisation()};
+    }
+
+    MultiplexKey visit(const domain::AtscMultiplex& multiplex) override { return MultiplexKey{multiplex.frequency(), std::nullopt}; }
 };
 
 /// @brief Names why a multiplex could not be leased.

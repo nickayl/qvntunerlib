@@ -14,8 +14,8 @@ public:
     /// @brief The lowest frequency a broadcast tuner is asked for.
     static constexpr std::uint64_t lowest_hertz = 42'000'000;
 
-    /// @brief The highest frequency a broadcast tuner is asked for.
-    static constexpr std::uint64_t highest_hertz = 2'150'000'000;
+    /// @brief The highest frequency a broadcast tuner is asked for: the top of the satellite downlink band.
+    static constexpr std::uint64_t highest_hertz = 12'750'000'000;
 
     /// @brief Makes a frequency from a count of hertz.
     /// @param hertz The frequency in hertz.

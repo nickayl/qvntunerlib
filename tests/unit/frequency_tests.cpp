@@ -13,7 +13,7 @@ using qvn::domain::ValueError;
 
 TEST_CASE("A frequency is made at each edge of the broadcast bands", "[domain][frequency]")
 {
-    const auto hertz = GENERATE(std::uint64_t{42'000'000}, std::uint64_t{546'000'000}, std::uint64_t{2'150'000'000});
+    const auto hertz = GENERATE(std::uint64_t{42'000'000}, std::uint64_t{546'000'000}, std::uint64_t{12'750'000'000});
 
     const auto made = Frequency::from_hertz(hertz);
 
@@ -25,7 +25,7 @@ TEST_CASE("A frequency just outside the bands is refused by the side it left", "
 {
     CHECK(refusal_of(Frequency::from_hertz(41'999'999)) == ValueError::below_range);
     CHECK(refusal_of(Frequency::from_hertz(0)) == ValueError::below_range);
-    CHECK(refusal_of(Frequency::from_hertz(2'150'000'001)) == ValueError::above_range);
+    CHECK(refusal_of(Frequency::from_hertz(12'750'000'001)) == ValueError::above_range);
     CHECK(refusal_of(Frequency::from_hertz(std::numeric_limits<std::uint64_t>::max())) == ValueError::above_range);
 }
 

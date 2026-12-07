@@ -160,3 +160,19 @@ TEST_CASE("Many threads leasing and leaving leave every tuner free", "[applicati
     CHECK_FALSE(sharing.locked_to(0).has_value());
     CHECK_FALSE(sharing.locked_to(1).has_value());
 }
+TEST_CASE("One satellite frequency on two polarisations is two multiplexes", "[application][sharing]")
+{
+    using qvn::domain::Polarisation;
+    using qvn::domain::SatelliteMultiplex;
+    const auto transponder = Frequency::from_hertz(11'766'000'000).value();
+    const auto horizontal = MultiplexKeyReader().read(SatelliteMultiplex(transponder, Polarisation::horizontal, 29'900'000, true));
+    const auto vertical = MultiplexKeyReader().read(SatelliteMultiplex(transponder, Polarisation::vertical, 29'900'000, true));
+    MultiplexSharing sharing(1);
+
+    const auto first = sharing.lease<ViewerClaim>(horizontal);
+
+    REQUIRE(first.has_value());
+    CHECK(horizontal != vertical);
+    CHECK_FALSE(sharing.lease<ViewerClaim>(vertical).has_value());
+    CHECK(sharing.lease<ViewerClaim>(horizontal).has_value());
+}

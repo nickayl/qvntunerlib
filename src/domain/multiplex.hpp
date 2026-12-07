@@ -9,6 +9,20 @@ namespace qvn::domain {
 
 class TerrestrialMultiplex;
 class CableMultiplex;
+class SatelliteMultiplex;
+class AtscMultiplex;
+
+/// @brief Names how a satellite signal is polarised; one frequency carries a multiplex on each.
+enum class Polarisation {
+    /// @brief Linear, horizontal.
+    horizontal,
+    /// @brief Linear, vertical.
+    vertical,
+    /// @brief Circular, left.
+    left,
+    /// @brief Circular, right.
+    right,
+};
 
 /// @brief Answers one question about a multiplex, once per kind of delivery.
 /// @tparam Result The type of the answer.
@@ -26,6 +40,16 @@ public:
     /// @param multiplex The multiplex.
     /// @return The answer.
     virtual Result visit(const CableMultiplex& multiplex) = 0;
+
+    /// @brief Answers for a satellite multiplex.
+    /// @param multiplex The multiplex.
+    /// @return The answer.
+    virtual Result visit(const SatelliteMultiplex& multiplex) = 0;
+
+    /// @brief Answers for an ATSC multiplex.
+    /// @param multiplex The multiplex.
+    /// @return The answer.
+    virtual Result visit(const AtscMultiplex& multiplex) = 0;
 };
 
 /// @brief Represents one carrier a tuner locks to, with what its delivery needs to lock.
@@ -55,6 +79,8 @@ protected:
         virtual ~DispatchBase() = default;
         virtual void on(const TerrestrialMultiplex& multiplex) const = 0;
         virtual void on(const CableMultiplex& multiplex) const = 0;
+        virtual void on(const SatelliteMultiplex& multiplex) const = 0;
+        virtual void on(const AtscMultiplex& multiplex) const = 0;
     };
 
     /// @brief Makes a multiplex on a carrier.
@@ -75,6 +101,8 @@ private:
 
         void on(const TerrestrialMultiplex& multiplex) const override { result.emplace(visitor.visit(multiplex)); }
         void on(const CableMultiplex& multiplex) const override { result.emplace(visitor.visit(multiplex)); }
+        void on(const SatelliteMultiplex& multiplex) const override { result.emplace(visitor.visit(multiplex)); }
+        void on(const AtscMultiplex& multiplex) const override { result.emplace(visitor.visit(multiplex)); }
 
         MultiplexVisitor<Result>& visitor;
         mutable std::optional<Result> result;
@@ -128,6 +156,51 @@ protected:
 
 private:
     std::uint32_t symbol_rate_;
+};
+
+/// @brief Represents a DVB-S or DVB-S2 multiplex on a transponder.
+class SatelliteMultiplex final : public Multiplex {
+public:
+    /// @brief Makes a satellite multiplex.
+    /// @param frequency The transponder frequency, before any block converter.
+    /// @param polarisation The polarisation it is sent on.
+    /// @param symbol_rate The symbol rate in symbols per second.
+    /// @param second_generation Whether it is DVB-S2.
+    SatelliteMultiplex(Frequency frequency, Polarisation polarisation, std::uint32_t symbol_rate, bool second_generation) noexcept
+        : Multiplex(frequency), polarisation_(polarisation), symbol_rate_(symbol_rate), second_generation_(second_generation)
+    {
+    }
+
+    /// @brief Gets the polarisation.
+    /// @return The polarisation.
+    [[nodiscard]] Polarisation polarisation() const noexcept { return polarisation_; }
+
+    /// @brief Gets the symbol rate.
+    /// @return The rate in symbols per second.
+    [[nodiscard]] std::uint32_t symbol_rate() const noexcept { return symbol_rate_; }
+
+    /// @brief Determines whether the multiplex is of the second generation.
+    /// @return `true` for DVB-S2; `false` for DVB-S.
+    [[nodiscard]] bool second_generation() const noexcept { return second_generation_; }
+
+protected:
+    void dispatch_to(const DispatchBase& dispatch) const override { dispatch.on(*this); }
+
+private:
+    Polarisation polarisation_;
+    std::uint32_t symbol_rate_;
+    bool second_generation_;
+};
+
+/// @brief Represents a terrestrial ATSC multiplex, whose frequency says all a tuner needs.
+class AtscMultiplex final : public Multiplex {
+public:
+    /// @brief Makes an ATSC multiplex.
+    /// @param frequency The carrier frequency.
+    explicit AtscMultiplex(Frequency frequency) noexcept : Multiplex(frequency) {}
+
+protected:
+    void dispatch_to(const DispatchBase& dispatch) const override { dispatch.on(*this); }
 };
 
 } // namespace qvn::domain
