@@ -1,0 +1,158 @@
+name: Native manual verification
+on:
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: Seconds per local-input fuzz harness
+        type: choice
+        options: ['15', '300']
+        default: '15'
+permissions:
+  contents: read
+jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: gcc:16-trixie
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependencies
+        shell: bash
+        run: bash cmake/ci/linux-dependencies.sh
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          CC=gcc CXX=g++ cmake --preset gcc -B build/ci-gcc -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
+          cmake --build build/ci-gcc --parallel 4
+          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
+      - name: Package Linux arm64 RID
+        shell: pwsh
+        run: |
+          ./cmake/PackageNative.ps1 -Rid linux-arm64 -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -LicenseDirectory @('build/ci-gcc/vcpkg_installed/arm64-linux/share/sentry-native','build/ci-gcc/vcpkg_installed/arm64-linux/share/spdlog','build/ci-gcc/vcpkg_installed/arm64-linux/share/fmt','build/ci-gcc/vcpkg_installed/arm64-linux/share/nlohmann-json')
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qvntuner-linux-arm64
+          path: artifacts/qvntuner/linux-arm64
+          if-no-files-found: error
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            rid: osx-x64
+            triplet: x64-osx
+          - runner: macos-26
+            rid: osx-arm64
+            triplet: arm64-osx
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install gcc cmake ninja tsduck pkg-config autoconf automake libtool
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          printf 'VCPKG_ROOT=%s\nTSDUCK=%s\n' "$RUNNER_TEMP/vcpkg" "$(brew --prefix tsduck)" >> "$GITHUB_ENV"
+      - name: GCC host and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CC="$(brew --prefix gcc)/bin/gcc-16" CXX="$(brew --prefix gcc)/bin/g++-16"
+          "$CXX" --version
+          cmake --preset gcc -B build/ci-gcc -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_TARGET_TRIPLET="${{ matrix.triplet }}" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
+          cmake --build build/ci-gcc --parallel 3
+          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
+      - name: Package macOS RID
+        shell: pwsh
+        env:
+          QVN_RID: ${{ matrix.rid }}
+          QVN_TRIPLET: ${{ matrix.triplet }}
+        run: |
+          $share = "build/ci-gcc/vcpkg_installed/$env:QVN_TRIPLET/share"
+          ./cmake/PackageNative.ps1 -Rid $env:QVN_RID -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -RuntimeDirectory @('build/ci-gcc/src/adapters/hdhomerun',"$env:TSDUCK/lib") -LicenseDirectory @("$share/sentry-native","$share/spdlog","$share/fmt","$share/nlohmann-json")
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qvntuner-${{ matrix.rid }}
+          path: artifacts/qvntuner/${{ matrix.rid }}
+          if-no-files-found: error
+  sanitizer:
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [gcc-asan, gcc-tsan]
+    runs-on: ubuntu-24.04
+    container: gcc:16-trixie
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependencies
+        shell: bash
+        run: bash cmake/ci/linux-dependencies.sh
+      - name: Sanitized native tests
+        shell: bash
+        env:
+          QVN_PRESET: ${{ matrix.preset }}
+        run: |
+          set -euo pipefail
+          CC=gcc CXX=g++ cmake --preset "$QVN_PRESET" -B build/ci-sanitizer \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON -DQVN_SENTRY=OFF
+          cmake --build build/ci-sanitizer --parallel 4
+          ctest --test-dir build/ci-sanitizer --output-on-failure --timeout 90 -j 1
+  fuzz:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
+      - name: TSDuck and vcpkg
+        shell: pwsh
+        run: . ./cmake/ci/windows-dependencies.ps1
+      - name: Build and run local-input fuzz harnesses
+        shell: pwsh
+        env:
+          QVN_FUZZ_SECONDS: ${{ inputs.fuzz_seconds }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake --preset msvc-fuzz -B build/ci-fuzz -DQVN_SENTRY=OFF -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/ci-fuzz --target discovery_fuzz hdhomerun_http_fuzz native_http_fuzz host_options_fuzz event_fuzz --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @('discovery_fuzz','hdhomerun_http_fuzz','native_http_fuzz','host_options_fuzz','event_fuzz')) {
+              $corpus = "build/ci-fuzz/corpus/$name"
+              New-Item -ItemType Directory -Path $corpus -Force | Out-Null
+              if (Test-Path "tests/fuzz/corpus/$name") { Copy-Item "tests/fuzz/corpus/$name/*" $corpus }
+              & "build/ci-fuzz/tests/fuzz/$name.exe" "-max_total_time=$env:QVN_FUZZ_SECONDS" '-timeout=10' $corpus
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+  codeql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: c-cpp,actions
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4

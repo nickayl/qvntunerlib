@@ -1,0 +1,86 @@
+name: Native CI
+on:
+  # Restore push and pull_request after the first green hosted run.
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
+      - name: TSDuck SDK and native C ABI producers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./cmake/ci/windows-dependencies.ps1
+          cmake --preset msvc -B build/ci-msvc -DCMAKE_BUILD_TYPE=Release -DQVN_SOURCE_COMMIT=$env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/ci-msvc --target qvn_tsduck_bridge --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: msys2/setup-msys2@v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-catch
+            mingw-w64-ucrt-x86_64-spdlog mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-zstd mingw-w64-ucrt-x86_64-brotli
+      - name: GCC host and tests
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          g++ --version
+          cmake --preset gcc -B build/ci-gcc -DCMAKE_BUILD_TYPE=Release \
+            -DQVN_TSDUCK_BRIDGE_DIR="$(pwd -W)/build/ci-msvc/src/adapters/tsduck" \
+            -DQVN_SENTRY=ON -DQVN_SENTRY_PREFIX="$(pwd -W)/build/ci-msvc/vcpkg_installed/x64-windows" \
+            -DQVN_HOST_POWERSHELL="$(cygpath -m "$(command -v pwsh.exe)")" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
+          cmake --build build/ci-gcc --parallel 4
+          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
+      - name: Package Windows RID
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export QVN_RUNTIME_BIN="$(cygpath -w "$MSYSTEM_PREFIX/bin")"
+          pwsh -NoProfile -Command '$roots=@($env:QVN_RUNTIME_BIN); if($env:VCToolsRedistDir){$roots+=@(Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | ForEach-Object FullName)}; $licenses=@("build/ci-msvc/vcpkg_installed/x64-windows/share/sentry-native"); & ./cmake/PackageNative.ps1 -Rid win-x64 -Executable build/ci-gcc/src/host/qvntuner.exe -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -RuntimeDirectory $roots -LicenseDirectory $licenses'
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qvntuner-win-x64
+          path: artifacts/qvntuner/win-x64
+          if-no-files-found: error
+  linux-x64:
+    runs-on: ubuntu-24.04
+    container: gcc:16-trixie
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Dependencies
+        shell: bash
+        run: bash cmake/ci/linux-dependencies.sh
+      - name: GCC host and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ --version
+          CC=gcc CXX=g++ cmake --preset gcc -B build/ci-gcc -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
+          cmake --build build/ci-gcc --parallel 4
+          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
+      - name: Package Linux RID
+        shell: pwsh
+        run: |
+          ./cmake/PackageNative.ps1 -Rid linux-x64 -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -LicenseDirectory @('build/ci-gcc/vcpkg_installed/x64-linux/share/sentry-native','build/ci-gcc/vcpkg_installed/x64-linux/share/spdlog','build/ci-gcc/vcpkg_installed/x64-linux/share/fmt','build/ci-gcc/vcpkg_installed/x64-linux/share/nlohmann-json')
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qvntuner-linux-x64
+          path: artifacts/qvntuner/linux-x64
+          if-no-files-found: error
