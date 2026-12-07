@@ -46,11 +46,18 @@ public:
     qvn::application::ScanStatus current;
 };
 
+class FixedDevices final : public qvn::application::DeviceInventory {
+public:
+    std::vector<qvn::application::TunerDevice> list() const override { return present; }
+
+    std::vector<qvn::application::TunerDevice> present;
+};
+
 constexpr const char* secret = "0123456789abcdef";
 
 struct Served {
     explicit Served(std::string token = secret)
-        : api(guide, lineup, scans, std::move(token), signal, std::make_shared<spdlog::logger>("test"), std::chrono::milliseconds(5))
+        : api(guide, lineup, scans, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"), std::chrono::milliseconds(5))
     {
         port = api.start("127.0.0.1", 0).value();
     }
@@ -59,6 +66,7 @@ struct Served {
     FixedLineup lineup;
     FakeScans scans;
     qvn::application::SignalBoard signal{2};
+    FixedDevices devices;
     NativeApiFrontend api;
     std::uint16_t port = 0;
 };
@@ -234,4 +242,18 @@ TEST_CASE("Stopping the frontend ends a signal stream still being read", "[deliv
     reader.join();
 
     CHECK(events > 0);
+}
+TEST_CASE("The devices are listed with what they receive, as the machine has them at each request", "[delivery][api]")
+{
+    Served served;
+    httplib::Client client("127.0.0.1", served.port);
+
+    const auto none = client.Get("/api/v1/devices");
+    served.devices.present = {{"Tuner \"A\"", "usb\\1", {"DVB-T", "DVB-T2"}}, {"B", "", {}}};
+    const auto two = client.Get("/api/v1/devices");
+
+    REQUIRE(none);
+    CHECK(none->body == "[]");
+    REQUIRE(two);
+    CHECK(two->body == R"([{"name":"Tuner \"A\"","detail":"usb\\1","systems":["DVB-T","DVB-T2"]},{"name":"B","detail":"","systems":[]}])");
 }

@@ -16,6 +16,7 @@
 #include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include "adapters/tsduck/tsduck_device_inventory.hpp"
 #include "adapters/tsduck/tsduck_reception.hpp"
 #include "application/lineup_guide.hpp"
 #include "application/scan_job.hpp"
@@ -156,7 +157,8 @@ int main(int argc, char* argv[])
     application::ScanJob scans(rescan, sharing, lineup, carriers, [device = options->device](std::size_t) {
         return std::make_unique<adapters::TsduckTuner>(device, lock_wait);
     });
-    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), signal, log);
+    const adapters::TsduckDeviceInventory devices;
+    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), signal, devices, log);
     if (const auto api_port = api.start(options->listen, options->api_port); !api_port) {
         log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;

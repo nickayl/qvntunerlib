@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "application/device_inventory.hpp"
 #include "application/guide_source.hpp"
 #include "application/lineup_source.hpp"
 #include "application/scan_control.hpp"
@@ -12,7 +13,7 @@
 
 namespace qvn::delivery {
 
-/// @brief Serves the interface of the device that is its own: health, line-up, guide, scans and signal.
+/// @brief Serves the interface of the device that is its own: health, devices, line-up, guide, scans and signal.
 class NativeApiFrontend final : public DeliveryFrontend {
 public:
     /// @brief The version of the interface, which every path carries.
@@ -24,10 +25,12 @@ public:
     /// @param scans The scans started and described; it outlives this object.
     /// @param token The secret a request that changes state carries; when empty such requests are refused.
     /// @param signal The readings of the tuners; it outlives this object.
+    /// @param devices The tuners of the machine; it outlives this object.
     /// @param logger The logger requests are written to.
     /// @param signal_pace The time between two events of the signal stream.
     NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup, application::ScanControl& scans,
-        std::string token, const application::SignalBoard& signal, std::shared_ptr<spdlog::logger> logger,
+        std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
+        std::shared_ptr<spdlog::logger> logger,
         std::chrono::milliseconds signal_pace = std::chrono::seconds(1));
 
     ~NativeApiFrontend() override;
@@ -46,6 +49,7 @@ private:
     application::ScanControl& scans_;
     std::string token_;
     const application::SignalBoard& signal_;
+    const application::DeviceInventory& devices_;
     std::chrono::milliseconds signal_pace_;
 };
 

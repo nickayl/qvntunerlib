@@ -28,10 +28,11 @@ std::string refused(std::string_view code)
 } // namespace
 
 NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup,
-    application::ScanControl& scans, std::string token, const application::SignalBoard& signal, std::shared_ptr<spdlog::logger> logger,
+    application::ScanControl& scans, std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
+    std::shared_ptr<spdlog::logger> logger,
     std::chrono::milliseconds signal_pace)
     : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), token_(std::move(token)), signal_(signal),
-      signal_pace_(signal_pace)
+      devices_(devices), signal_pace_(signal_pace)
 {
 }
 
@@ -60,6 +61,24 @@ void NativeApiFrontend::mount(httplib::Server& server)
             document += std::format(R"({{"number":{},"name":{},"originalNetwork":{},"transportStream":{},"service":{}}})",
                 listed.number, JsonText().quoted(listed.service.name), listed.service.original_network,
                 listed.service.transport_stream, listed.service.service.value());
+        }
+        document += ']';
+        response.set_content(document, json);
+    });
+    server.Get("/api/v1/devices", [this](const httplib::Request&, httplib::Response& response) {
+        const auto devices = devices_.list();
+        log().debug("{} tuners were listed.", devices.size());
+        std::string document = "[";
+        for (const application::TunerDevice& device : devices) {
+            if (document.size() > 1) {
+                document += ',';
+            }
+            std::string systems;
+            for (const std::string& system : device.systems) {
+                systems += (systems.empty() ? "" : ",") + JsonText().quoted(system);
+            }
+            document += std::format(R"({{"name":{},"detail":{},"systems":[{}]}})", JsonText().quoted(device.name),
+                JsonText().quoted(device.detail), systems);
         }
         document += ']';
         response.set_content(document, json);
