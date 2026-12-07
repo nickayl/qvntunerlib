@@ -103,8 +103,8 @@ constexpr std::array<std::string_view, 6> switches{"--discovery", "--no-discover
             }
             options.data = value;
         } else if (option == "--carrier") {
-            if (!application::CarrierGrammar::parse(value)) {
-                return std::unexpected(refused);
+            if (const auto parsed = application::CarrierGrammar::parse(value); !parsed) {
+                return std::unexpected("--carrier: " + std::string(application::code_of(parsed.error())));
             }
             carrier_specs.emplace_back(value);
         } else if (option == "--emulate") {
@@ -200,7 +200,7 @@ constexpr std::array<std::string_view, 6> switches{"--discovery", "--no-discover
         options.carrier_plan = std::make_shared<application::EuropeanBandPlan>();
     } else {
         auto plan = application::ExplicitCarrierPlan::parse(carrier_specs);
-        if (!plan) { return std::unexpected("--carrier plan was refused"); }
+        if (!plan) { return std::unexpected("--carrier: " + std::string(application::code_of(plan.error()))); }
         options.carrier_plan = std::make_shared<application::ExplicitCarrierPlan>(std::move(*plan));
     }
     if (options.parent != 0) {

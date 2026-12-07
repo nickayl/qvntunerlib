@@ -254,6 +254,10 @@ TEST_CASE("Host carrier grammar preserves delivery parameters and rejects a malf
     CHECK(reader.read(*candidates[3]).delivery == qvn::application::MultiplexDelivery::dvb_s2);
     CHECK(reader.read(*candidates[4]).delivery == qvn::application::MultiplexDelivery::atsc);
     CHECK_THAT(read({"--carrier", "t2:546000000:8000000:256"}).error(), ContainsSubstring("--carrier"));
+    CHECK_THAT(read({"--carrier", "future:546000000"}).error(), ContainsSubstring("carrier.unknown_kind"));
+    CHECK_THAT(read({"--carrier", "t:0"}).error(), ContainsSubstring("carrier.range"));
+    CHECK_THAT(read({"--carrier", "t:546000000:"}).error(), ContainsSubstring("carrier.syntax"));
+    CHECK(read({"--carrier", "private:546000000"}).error().find("private") == std::string::npos);
 }
 
 TEST_CASE("SAT>IP is opt-in, has a distinct port, and cannot be enabled in child mode", "[host][options]")

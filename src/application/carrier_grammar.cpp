@@ -49,12 +49,99 @@ std::expected<std::uint32_t, CarrierError> symbol_rate(std::string_view text)
 
 std::expected<domain::Polarisation, CarrierError> polarisation(std::string_view text)
 {
-    if (text == "h" || text == "H") { return domain::Polarisation::horizontal; }
-    if (text == "v" || text == "V") { return domain::Polarisation::vertical; }
-    if (text == "l" || text == "L") { return domain::Polarisation::left; }
-    if (text == "r" || text == "R") { return domain::Polarisation::right; }
-    return std::unexpected(CarrierError::syntax);
+    constexpr std::array choices{
+        std::pair{"h", domain::Polarisation::horizontal}, std::pair{"H", domain::Polarisation::horizontal},
+        std::pair{"v", domain::Polarisation::vertical}, std::pair{"V", domain::Polarisation::vertical},
+        std::pair{"l", domain::Polarisation::left}, std::pair{"L", domain::Polarisation::left},
+        std::pair{"r", domain::Polarisation::right}, std::pair{"R", domain::Polarisation::right},
+    };
+    const auto found = std::ranges::find(choices, text, &decltype(choices)::value_type::first);
+    if (found == choices.end()) { return std::unexpected(CarrierError::syntax); }
+    return found->second;
 }
+
+/// @brief Parses a named delivery system's fields.
+class CarrierParser {
+public:
+    virtual ~CarrierParser() = default;
+    /// @brief Parses a carrier.
+    /// @param carrier The validated carrier frequency.
+    /// @param fields The nonempty fields including kind and frequency.
+    /// @return The multiplex or its grammar error.
+    [[nodiscard]] virtual std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
+        domain::Frequency carrier, std::span<const std::string_view> fields) const = 0;
+};
+
+/// @brief Parses terrestrial carriers of one generation.
+class TerrestrialParser final : public CarrierParser {
+public:
+    /// @brief Sets the delivery generation.
+    /// @param generation The terrestrial generation.
+    explicit TerrestrialParser(domain::TerrestrialGeneration generation) : generation_(generation) {}
+    [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
+        domain::Frequency carrier, std::span<const std::string_view> fields) const override
+    {
+        if (fields.size() > 4) { return std::unexpected(CarrierError::syntax); }
+        std::uint32_t bandwidth = 8'000'000;
+        if (fields.size() >= 3) {
+            const auto parsed = integer<std::uint32_t>(fields[2]);
+            if (!parsed) { return std::unexpected(parsed.error()); }
+            constexpr std::array supported{1'712'000u, 5'000'000u, 6'000'000u, 7'000'000u, 8'000'000u, 10'000'000u};
+            if (std::ranges::find(supported, *parsed) == supported.end()) { return std::unexpected(CarrierError::range); }
+            bandwidth = *parsed;
+        }
+        std::optional<domain::Plp> pipe;
+        if (fields.size() == 4) {
+            const auto parsed = integer<int>(fields[3]);
+            if (!parsed) { return std::unexpected(parsed.error()); }
+            const auto selected = domain::Plp::from(*parsed);
+            if (!selected) { return std::unexpected(CarrierError::range); }
+            pipe = *selected;
+        }
+        return std::shared_ptr<const domain::Multiplex>(std::make_shared<domain::TerrestrialMultiplex>(carrier, bandwidth, pipe, generation_));
+    }
+private:
+    domain::TerrestrialGeneration generation_;
+};
+
+/// @brief Parses cable carriers.
+class CableParser final : public CarrierParser {
+public:
+    [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
+        domain::Frequency carrier, std::span<const std::string_view> fields) const override
+    {
+        if (fields.size() != 3) { return std::unexpected(CarrierError::syntax); }
+        const auto symbols = symbol_rate(fields[2]);
+        if (!symbols) { return std::unexpected(symbols.error()); }
+        return std::shared_ptr<const domain::Multiplex>(std::make_shared<domain::CableMultiplex>(carrier, *symbols));
+    }
+};
+
+/// @brief Parses satellite carriers.
+class SatelliteParser final : public CarrierParser {
+public:
+    [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
+        domain::Frequency carrier, std::span<const std::string_view> fields) const override
+    {
+        if (fields.size() != 4 && (fields.size() != 5 || fields[4] != "2")) { return std::unexpected(CarrierError::syntax); }
+        const auto pol = polarisation(fields[2]);
+        if (!pol) { return std::unexpected(pol.error()); }
+        const auto symbols = symbol_rate(fields[3]);
+        if (!symbols) { return std::unexpected(symbols.error()); }
+        return std::shared_ptr<const domain::Multiplex>(std::make_shared<domain::SatelliteMultiplex>(carrier, *pol, *symbols, fields.size() == 5));
+    }
+};
+
+/// @brief Parses ATSC carriers.
+class AtscParser final : public CarrierParser {
+public:
+    [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
+        domain::Frequency carrier, std::span<const std::string_view> fields) const override
+    {
+        if (fields.size() != 2) { return std::unexpected(CarrierError::syntax); }
+        return std::shared_ptr<const domain::Multiplex>(std::make_shared<domain::AtscMultiplex>(carrier));
+    }
+};
 
 } // namespace
 
@@ -81,48 +168,21 @@ std::expected<CarrierGrammar, CarrierError> CarrierGrammar::parse(std::string_vi
     }
 
     if (count < 2) { return std::unexpected(CarrierError::syntax); }
+    const TerrestrialParser terrestrial(domain::TerrestrialGeneration::first);
+    const TerrestrialParser terrestrial_second(domain::TerrestrialGeneration::second);
+    const CableParser cable;
+    const SatelliteParser satellite;
+    const AtscParser atsc;
+    const std::array<std::pair<std::string_view, const CarrierParser*>, 5> parsers{{
+        {"t", &terrestrial}, {"t2", &terrestrial_second}, {"c", &cable}, {"s", &satellite}, {"a", &atsc},
+    }};
+    const auto found = std::ranges::find(parsers, fields[0], &decltype(parsers)::value_type::first);
+    if (found == parsers.end()) { return std::unexpected(CarrierError::unknown_kind); }
     const auto carrier = frequency(fields[1]);
     if (!carrier) { return std::unexpected(carrier.error()); }
-    const auto kind = fields[0];
-    if (kind == "t" || kind == "t2") {
-        if (count > 4) { return std::unexpected(CarrierError::syntax); }
-        std::uint32_t bandwidth = 8'000'000;
-        if (count >= 3) {
-            const auto parsed = integer<std::uint32_t>(fields[2]);
-            if (!parsed) { return std::unexpected(parsed.error()); }
-            constexpr std::array supported{1'712'000u, 5'000'000u, 6'000'000u, 7'000'000u, 8'000'000u, 10'000'000u};
-            if (std::ranges::find(supported, *parsed) == supported.end()) {
-                return std::unexpected(CarrierError::range);
-            }
-            bandwidth = *parsed;
-        }
-        std::optional<domain::Plp> pipe;
-        if (count == 4) {
-            const auto parsed = integer<int>(fields[3]);
-            if (!parsed) { return std::unexpected(parsed.error()); }
-            const auto selected = domain::Plp::from(*parsed);
-            if (!selected) { return std::unexpected(CarrierError::range); }
-            pipe = *selected;
-        }
-        return CarrierGrammar(std::make_shared<domain::TerrestrialMultiplex>(*carrier, bandwidth, pipe,
-            kind == "t2" ? domain::TerrestrialGeneration::second : domain::TerrestrialGeneration::first));
-    }
-    if (kind == "c" && count == 3) {
-        const auto symbols = symbol_rate(fields[2]);
-        if (!symbols) { return std::unexpected(symbols.error()); }
-        return CarrierGrammar(std::make_shared<domain::CableMultiplex>(*carrier, *symbols));
-    }
-    if (kind == "s" && (count == 4 || (count == 5 && fields[4] == "2"))) {
-        const auto pol = polarisation(fields[2]);
-        if (!pol) { return std::unexpected(pol.error()); }
-        const auto symbols = symbol_rate(fields[3]);
-        if (!symbols) { return std::unexpected(symbols.error()); }
-        return CarrierGrammar(std::make_shared<domain::SatelliteMultiplex>(*carrier, *pol, *symbols, count == 5));
-    }
-    if (kind == "a" && count == 2) {
-        return CarrierGrammar(std::make_shared<domain::AtscMultiplex>(*carrier));
-    }
-    return std::unexpected(CarrierError::syntax);
+    const auto parsed = found->second->parse(*carrier, std::span(fields).first(count));
+    if (!parsed) { return std::unexpected(parsed.error()); }
+    return CarrierGrammar(*parsed);
 }
 
 std::expected<ExplicitCarrierPlan, CarrierError> ExplicitCarrierPlan::parse(std::span<const std::string> entries)

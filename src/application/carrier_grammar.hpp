@@ -12,11 +12,26 @@ namespace qvn::application {
 
 /// @brief Explains why carrier text was refused.
 enum class CarrierError {
-    /// @brief The delivery, field count or numeric syntax is not accepted.
+    /// @brief The field count or numeric syntax is not accepted.
     syntax,
     /// @brief A number is outside the carrier's representable range.
     range,
+    /// @brief The delivery kind has no registered parser.
+    unknown_kind,
 };
+
+/// @brief Gets the stable code of a carrier error.
+/// @param error The error.
+/// @return The diagnostic code.
+[[nodiscard]] constexpr std::string_view code_of(CarrierError error) noexcept
+{
+    switch (error) {
+    case CarrierError::syntax: return "carrier.syntax";
+    case CarrierError::range: return "carrier.range";
+    case CarrierError::unknown_kind: return "carrier.unknown_kind";
+    }
+    return "carrier.unknown";
+}
 
 /// @brief Represents one parsed carrier, independent of its textual spelling.
 class CarrierGrammar final {

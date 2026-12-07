@@ -1,7 +1,10 @@
 #include "application/carrier_grammar.hpp"
 #include "application/multiplex_key.hpp"
 
+#include <algorithm>
 #include <array>
+#include <utility>
+#include <vector>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace qvn;
@@ -65,6 +68,47 @@ TEST_CASE("Carrier grammar refuses oversized, ambiguous and malformed fields", "
     CHECK_FALSE(application::CarrierGrammar::parse(std::string(10000, '9')).has_value());
 }
 
+TEST_CASE("Carrier errors name syntax, range and unregistered kinds without returning input", "[carrier]")
+{
+    const auto syntax = application::CarrierGrammar::parse("t:546000000:");
+    const auto range = application::CarrierGrammar::parse("t:0");
+    const auto missing = application::CarrierGrammar::parse("future:546000000");
+    REQUIRE_FALSE(syntax);
+    REQUIRE_FALSE(range);
+    REQUIRE_FALSE(missing);
+    CHECK(syntax.error() == application::CarrierError::syntax);
+    CHECK(range.error() == application::CarrierError::range);
+    CHECK(missing.error() == application::CarrierError::unknown_kind);
+    CHECK(application::code_of(syntax.error()) == "carrier.syntax");
+    CHECK(application::code_of(range.error()) == "carrier.range");
+    CHECK(application::code_of(missing.error()) == "carrier.unknown_kind");
+    const auto malformed_unknown = application::CarrierGrammar::parse("future:not-a-number");
+    REQUIRE_FALSE(malformed_unknown);
+    CHECK(malformed_unknown.error() == application::CarrierError::unknown_kind);
+}
+
+TEST_CASE("Satellite polarisation accepts all case variants without conflating them", "[carrier]")
+{
+    const std::array pairs{
+        std::pair{"s:11700000000:h:27500000", "s:11700000000:H:27500000"},
+        std::pair{"s:11700000000:v:27500000", "s:11700000000:V:27500000"},
+        std::pair{"s:11700000000:l:27500000", "s:11700000000:L:27500000"},
+        std::pair{"s:11700000000:r:27500000", "s:11700000000:R:27500000"},
+    };
+    application::MultiplexKeyReader identity;
+    std::vector<application::MultiplexKey> keys;
+    for (const auto& [lower, upper] : pairs) {
+        const auto first = application::CarrierGrammar::parse(lower);
+        const auto second = application::CarrierGrammar::parse(upper);
+        REQUIRE(first);
+        REQUIRE(second);
+        const auto key = identity.read(*first->multiplex());
+        CHECK(key == identity.read(*second->multiplex()));
+        CHECK(std::ranges::find(keys, key) == keys.end());
+        keys.push_back(key);
+    }
+}
+
 TEST_CASE("Explicit plans deduplicate equivalent spellings but keep different carriers and pipes", "[carrier]")
 {
     const std::array<std::string, 7> entries{
@@ -78,4 +122,34 @@ TEST_CASE("Explicit plans deduplicate equivalent spellings but keep different ca
     for (const auto& group : plan->groups()) { CHECK(group.candidates().size() == 1); }
     const std::array<std::string, 2> malformed{"546000000", "x:546000000"};
     CHECK_FALSE(application::ExplicitCarrierPlan::parse(malformed).has_value());
+}
+
+namespace {
+/// @brief Supplies a grammar spelling for each multiplex leaf.
+class CarrierSpelling final : public domain::MultiplexVisitor<std::string_view> {
+public:
+    std::string_view visit(const domain::TerrestrialMultiplex&) override { return "t:546000000"; }
+    std::string_view visit(const domain::CableMultiplex&) override { return "c:546000000:6900000"; }
+    std::string_view visit(const domain::SatelliteMultiplex&) override { return "s:11700000000:v:27500000:2"; }
+    std::string_view visit(const domain::AtscMultiplex&) override { return "a:546000000"; }
+};
+}
+
+TEST_CASE("Every multiplex leaf has a carrier spelling that recreates its identity", "[carrier][contract]")
+{
+    const auto terrestrial = domain::Frequency::from_hertz(546000000).value();
+    const auto satellite = domain::Frequency::from_hertz(11700000000ULL).value();
+    const std::array<std::shared_ptr<const domain::Multiplex>, 4> leaves{
+        std::make_shared<domain::TerrestrialMultiplex>(terrestrial, 8000000, std::nullopt),
+        std::make_shared<domain::CableMultiplex>(terrestrial, 6900000),
+        std::make_shared<domain::SatelliteMultiplex>(satellite, domain::Polarisation::vertical, 27500000, true),
+        std::make_shared<domain::AtscMultiplex>(terrestrial),
+    };
+    CarrierSpelling spelling;
+    application::MultiplexKeyReader identity;
+    for (const auto& leaf : leaves) {
+        const auto parsed = application::CarrierGrammar::parse(leaf->accept(spelling));
+        REQUIRE(parsed);
+        CHECK(identity.read(*parsed->multiplex()) == identity.read(*leaf));
+    }
 }
