@@ -10,6 +10,11 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
     },
     { "name": "msvc", "inherits": "base", "cacheVariables": { "CMAKE_CXX_COMPILER": "cl" } },
+    {
+      "name": "msvc-fuzz",
+      "inherits": "base",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "cl", "CMAKE_BUILD_TYPE": "RelWithDebInfo", "QVN_FUZZ": "ON", "BUILD_TESTING": "OFF" }
+    },
     { "name": "gcc", "inherits": "base", "cacheVariables": { "CMAKE_CXX_COMPILER": "g++" } },
     { "name": "clang", "inherits": "base", "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++" } },
     {
@@ -21,6 +26,7 @@
   ],
   "buildPresets": [
     { "name": "msvc", "configurePreset": "msvc" },
+    { "name": "msvc-fuzz", "configurePreset": "msvc-fuzz" },
     { "name": "gcc", "configurePreset": "gcc" },
     { "name": "clang", "configurePreset": "clang" },
     { "name": "asan", "configurePreset": "asan" },

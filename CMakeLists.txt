@@ -7,6 +7,17 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+option(QVN_FUZZ "Build the libFuzzer targets, with every library instrumented." OFF)
+if(QVN_FUZZ)
+    if(MSVC)
+        # Libraries built without the sanitizer would disagree on container annotations.
+        add_compile_definitions(_DISABLE_VECTOR_ANNOTATION _DISABLE_STRING_ANNOTATION)
+        add_compile_options(/fsanitize=address /fsanitize=fuzzer)
+    else()
+        add_compile_options(-fsanitize=fuzzer-no-link,address,undefined)
+        add_link_options(-fsanitize=address,undefined)
+    endif()
+endif()
 include(QvnWarnings)
 
 add_subdirectory(src/domain)
@@ -14,6 +25,10 @@ add_subdirectory(src/application)
 add_subdirectory(src/adapters/tsduck)
 add_subdirectory(src/delivery)
 add_subdirectory(src/host)
+
+if(QVN_FUZZ)
+    add_subdirectory(tests/fuzz)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
