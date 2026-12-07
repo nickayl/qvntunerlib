@@ -141,6 +141,8 @@ TEST_CASE("A host header that is no address is refused and never written into a 
     CHECK(hostile->body.find("evil") == std::string::npos);
     REQUIRE(oversized);
     CHECK(oversized->status == 400);
+    // Serving ends first: its threads write the log read below.
+    rig.frontend.stop();
     CHECK_THAT(rig.written.str(), ContainsSubstring("[warning]"));
 }
 
@@ -173,6 +175,8 @@ TEST_CASE("A second start is refused, a busy port is named, and stop is safe twi
     REQUIRE_FALSE(taken.has_value());
     CHECK(refusal_of(taken) == FrontendError::bind_failed);
     CHECK(code_of(FrontendError::bind_failed) == "frontend.bind_failed");
+    // Serving ends first: its threads write the log read below.
+    second.frontend.stop();
     CHECK_THAT(second.written.str(), ContainsSubstring("[error]"));
 
     first.frontend.stop();
@@ -205,6 +209,8 @@ TEST_CASE("A channel is streamed as a transport stream until its source ends, an
     CHECK(answer->get_header_value("Content-Type") == "video/mp2t");
     CHECK(answer->body == std::string(188, '\x47') + std::string(376, '\x11'));
     CHECK(rig.streams.asked == std::vector<std::uint32_t>{7});
+    // The stream is released after the client has its answer.
+    rig.frontend.stop();
     CHECK(rig.streams.open_streams == 0);
 }
 
@@ -220,6 +226,8 @@ TEST_CASE("A channel whose tuners are all held is refused as an HDHomeRun refuse
     REQUIRE(answer);
     CHECK(answer->status == 503);
     CHECK(answer->get_header_value("X-HDHomeRun-Error") == "805 All Tuners In Use");
+    // Serving ends first: its threads write the log read below.
+    rig.frontend.stop();
     CHECK_THAT(rig.written.str(), ContainsSubstring("tuner.busy"));
 }
 
@@ -287,6 +295,8 @@ TEST_CASE("A viewer cut off for being slow sees the stream end", "[delivery][fro
 
     REQUIRE(answer);
     CHECK(answer->body.size() == 188);
+    // Serving ends first: its threads write the log read below.
+    rig.frontend.stop();
     CHECK_THAT(rig.written.str(), ContainsSubstring("stream.too_slow"));
     CHECK(rig.streams.open_streams == 0);
 }
