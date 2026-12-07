@@ -27,7 +27,7 @@ namespace {
 // One tuner locked to one multiplex, for as long as a viewer holds it.
 class TunedChannelStreams::Reception final {
 public:
-    Reception(MultiplexKey key, std::size_t backlog) : key(key), packets(backlog) {}
+    Reception(MultiplexKey tuned_to, std::size_t backlog) : key(tuned_to), packets(backlog) {}
 
     ~Reception()
     {
