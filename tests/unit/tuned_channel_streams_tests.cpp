@@ -1,0 +1,255 @@
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <algorithm>
+#include <iterator>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "application/tuned_channel_streams.hpp"
+#include "refusal.hpp"
+
+using namespace qvn::application;
+using namespace std::chrono_literals;
+using qvn::domain::Frequency;
+using qvn::domain::ServiceId;
+using qvn::domain::TerrestrialMultiplex;
+
+namespace {
+
+// What the fake streams of a case did, in order.
+struct Tuners {
+    std::vector<std::uint64_t> started;
+    std::vector<std::uint64_t> stopped;
+    std::optional<TunerError> refusal;
+    PacketFanOut* publishing = nullptr;
+};
+
+class FakeStream final : public MultiplexStream {
+public:
+    FakeStream(Tuners& tuners, PacketFanOut& packets) : tuners_(tuners), packets_(packets) {}
+
+    ~FakeStream() override { stop(); }
+
+    std::expected<void, TunerError> start(const qvn::domain::Multiplex& multiplex) override
+    {
+        if (tuners_.refusal) {
+            return std::unexpected(*tuners_.refusal);
+        }
+        hertz_ = multiplex.frequency().hertz();
+        tuners_.started.push_back(*hertz_);
+        tuners_.publishing = &packets_;
+        return {};
+    }
+
+    void stop() override
+    {
+        if (hertz_) {
+            tuners_.stopped.push_back(*std::exchange(hertz_, std::nullopt));
+            packets_.close();
+        }
+    }
+
+private:
+    Tuners& tuners_;
+    PacketFanOut& packets_;
+    std::optional<std::uint64_t> hertz_;
+};
+
+// Keeps the bytes equal to the low byte of its service.
+class ByteFilter final : public ServiceFilter {
+public:
+    explicit ByteFilter(ServiceId service) : mark_(static_cast<std::uint8_t>(service.value())) {}
+
+    void filter(std::span<const std::uint8_t> packets, std::vector<std::uint8_t>& kept) override
+    {
+        std::ranges::copy_if(packets, std::back_inserter(kept), [this](std::uint8_t each) { return each == mark_; });
+    }
+
+private:
+    std::uint8_t mark_;
+};
+
+class FakeFactory final : public ReceptionFactory {
+public:
+    explicit FakeFactory(Tuners& tuners) : tuners_(tuners) {}
+
+    std::unique_ptr<MultiplexStream> stream(std::size_t, PacketFanOut& packets) override
+    {
+        return std::make_unique<FakeStream>(tuners_, packets);
+    }
+
+    std::unique_ptr<ServiceFilter> filter(ServiceId service) override { return std::make_unique<ByteFilter>(service); }
+
+private:
+    Tuners& tuners_;
+};
+
+Channel channel(std::uint32_t number, std::uint16_t service, std::shared_ptr<const qvn::domain::Multiplex> carrier)
+{
+    return Channel{NumberedService{ScannedService{1, 1, ServiceId(service), std::nullopt, "n"}, number}, std::move(carrier)};
+}
+
+struct Rig {
+    explicit Rig(std::size_t tuner_count = 1, std::size_t backlog = 1024) : sharing(tuner_count), streams(lineup, sharing, factory, backlog)
+    {
+        lineup.replace({channel(1, 1, first), channel(2, 2, first), channel(3, 3, second)});
+    }
+
+    void publish(std::vector<std::uint8_t> bytes) const { tuners.publishing->publish(bytes); }
+
+    std::shared_ptr<const TerrestrialMultiplex> first = std::make_shared<TerrestrialMultiplex>(Frequency::from_hertz(546'000'000).value(), 8'000'000u, std::nullopt);
+    std::shared_ptr<const TerrestrialMultiplex> second = std::make_shared<TerrestrialMultiplex>(Frequency::from_hertz(682'000'000).value(), 8'000'000u, std::nullopt);
+    Tuners tuners;
+    FakeFactory factory{tuners};
+    Lineup lineup;
+    MultiplexSharing sharing;
+    TunedChannelStreams streams;
+};
+
+} // namespace
+
+TEST_CASE("Two viewers of one multiplex share its tuner and each reads its own service", "[application][channels]")
+{
+    Rig rig;
+    const auto one = rig.streams.open(1);
+    const auto two = rig.streams.open(2);
+    REQUIRE(one.has_value());
+    REQUIRE(two.has_value());
+
+    rig.publish({1, 2, 2, 9, 1});
+
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000});
+    CHECK((*one)->read(0ms).value() == std::vector<std::uint8_t>{1, 1});
+    CHECK((*two)->read(0ms).value() == std::vector<std::uint8_t>{2, 2});
+}
+
+TEST_CASE("The tuner stops when its last viewer leaves, not its first", "[application][channels]")
+{
+    Rig rig;
+    auto one = rig.streams.open(1);
+    auto two = rig.streams.open(2);
+
+    one->reset();
+    CHECK(rig.tuners.stopped.empty());
+    rig.publish({2});
+    CHECK((*two)->read(0ms).value() == std::vector<std::uint8_t>{2});
+
+    two->reset();
+    CHECK(rig.tuners.stopped == std::vector<std::uint64_t>{546'000'000});
+    CHECK_FALSE(rig.sharing.locked_to(0).has_value());
+}
+
+TEST_CASE("A channel of another multiplex is refused while the only tuner is held, and opens once it is free", "[application][channels]")
+{
+    Rig rig;
+    auto held = rig.streams.open(1);
+
+    CHECK(refusal_of(rig.streams.open(3)) == ChannelOpenError::tuner_busy);
+    CHECK(rig.tuners.started.size() == 1);
+
+    held->reset();
+    const auto other = rig.streams.open(3);
+    CHECK(other.has_value());
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000, 682'000'000});
+}
+
+TEST_CASE("A second tuner takes the second multiplex", "[application][channels]")
+{
+    Rig rig(2);
+
+    const auto one = rig.streams.open(1);
+    const auto other = rig.streams.open(3);
+
+    CHECK(one.has_value());
+    CHECK(other.has_value());
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000, 682'000'000});
+}
+
+TEST_CASE("A number the line-up does not hold opens nothing and holds no tuner", "[application][channels]")
+{
+    Rig rig;
+
+    CHECK(refusal_of(rig.streams.open(0)) == ChannelOpenError::unknown_channel);
+    CHECK(refusal_of(rig.streams.open(4)) == ChannelOpenError::unknown_channel);
+    CHECK(rig.tuners.started.empty());
+    CHECK_FALSE(rig.sharing.locked_to(0).has_value());
+}
+
+TEST_CASE("A tuner that does not lock names why and is left free", "[application][channels]")
+{
+    Rig rig;
+    for (const auto& [reason, refusal] : {std::pair{TunerError::no_signal, ChannelOpenError::no_signal},
+             std::pair{TunerError::busy, ChannelOpenError::tuner_busy}, std::pair{TunerError::gone, ChannelOpenError::failed},
+             std::pair{TunerError::failed, ChannelOpenError::failed}}) {
+        rig.tuners.refusal = reason;
+
+        CHECK(refusal_of(rig.streams.open(1)) == refusal);
+        CHECK_FALSE(rig.sharing.locked_to(0).has_value());
+    }
+
+    rig.tuners.refusal.reset();
+    CHECK(rig.streams.open(3).has_value());
+}
+
+TEST_CASE("A recording that takes the tuner ends the viewer, and the next viewer gets the recording's multiplex", "[application][channels]")
+{
+    Rig rig;
+    const auto viewer = rig.streams.open(1);
+    REQUIRE(viewer.has_value());
+
+    const auto recording = rig.sharing.lease<RecordingClaim>(MultiplexKeyReader().read(*rig.second));
+    REQUIRE(recording.has_value());
+    CHECK(refusal_of((*viewer)->read(0ms)) == StreamEnd::source_ended);
+
+    const auto joined = rig.streams.open(3);
+    REQUIRE(joined.has_value());
+    CHECK(rig.tuners.stopped == std::vector<std::uint64_t>{546'000'000});
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000, 682'000'000});
+    rig.publish({3});
+    CHECK((*joined)->read(0ms).value() == std::vector<std::uint8_t>{3});
+    CHECK(refusal_of(rig.streams.open(1)) == ChannelOpenError::tuner_busy);
+}
+
+TEST_CASE("A viewer whose service sends nothing reads idle, and the end of the source after it", "[application][channels]")
+{
+    Rig rig;
+    const auto viewer = rig.streams.open(1);
+    REQUIRE(viewer.has_value());
+    rig.publish({2, 2, 2});
+
+    CHECK(refusal_of((*viewer)->read(1ms)) == StreamEnd::idle);
+
+    rig.tuners.publishing->close();
+    CHECK(refusal_of((*viewer)->read(0ms)) == StreamEnd::source_ended);
+}
+
+TEST_CASE("A viewer that falls behind is cut off while the other keeps its channel", "[application][channels]")
+{
+    Rig rig(1, 4);
+    const auto slow = rig.streams.open(1);
+    const auto quick = rig.streams.open(2);
+    REQUIRE(slow.has_value());
+    REQUIRE(quick.has_value());
+
+    rig.publish({1, 2, 1, 2});
+    CHECK((*quick)->read(0ms).value().size() == 2);
+    rig.publish({2});
+
+    CHECK(refusal_of((*slow)->read(0ms)) == StreamEnd::too_slow);
+    CHECK((*quick)->read(0ms).value() == std::vector<std::uint8_t>{2});
+}
+
+TEST_CASE("A line-up leaves out a channel without a carrier and the second of two with one number", "[application][lineup]")
+{
+    Rig rig;
+
+    rig.lineup.replace({channel(5, 1, rig.first), channel(5, 2, rig.second), channel(6, 3, nullptr)});
+
+    REQUIRE(rig.lineup.services().size() == 1);
+    CHECK(rig.lineup.channel(5)->numbered.service.service == ServiceId(1));
+    CHECK_FALSE(rig.lineup.channel(6).has_value());
+}

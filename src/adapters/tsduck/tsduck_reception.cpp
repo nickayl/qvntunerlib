@@ -1,0 +1,25 @@
+#include "adapters/tsduck/tsduck_reception.hpp"
+
+#include <utility>
+
+#include "adapters/tsduck/tsduck_multiplex_stream.hpp"
+#include "adapters/tsduck/tsduck_service_filter.hpp"
+
+namespace qvn::adapters {
+
+TsduckReception::TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait)
+    : devices_(std::move(devices)), lock_wait_(lock_wait)
+{
+}
+
+std::unique_ptr<application::MultiplexStream> TsduckReception::stream(std::size_t tuner, application::PacketFanOut& packets)
+{
+    return std::make_unique<TsduckMultiplexStream>(devices_.at(tuner), lock_wait_, packets);
+}
+
+std::unique_ptr<application::ServiceFilter> TsduckReception::filter(domain::ServiceId service)
+{
+    return std::make_unique<TsduckServiceFilter>(service);
+}
+
+} // namespace qvn::adapters

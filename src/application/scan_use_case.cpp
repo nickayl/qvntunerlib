@@ -1,5 +1,6 @@
 #include "application/scan_use_case.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace qvn::application {
@@ -14,6 +15,7 @@ ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* co
 {
     ScanReport report;
     std::vector<ScannedService> found;
+    std::vector<MultiplexKey> carried_by;
     for (std::size_t asked = 0; asked < carriers.size(); ++asked) {
         const domain::Multiplex& carrier = *carriers[asked];
         const MultiplexKey key = MultiplexKeyReader().read(carrier);
@@ -24,6 +26,7 @@ ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* co
 
         if (auto services = read(tuner, carrier)) {
             found.insert(found.end(), services->begin(), services->end());
+            carried_by.insert(carried_by.end(), services->size(), key);
         } else {
             report.skipped.push_back(SkippedCarrier{key, services.error()});
             report.interrupted = services.error() == TunerError::gone;
@@ -34,7 +37,15 @@ ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* co
         }
     }
 
-    report.services = numbering_.number(found);
+    for (NumberedService& numbered : numbering_.number(found)) {
+        const auto first = std::ranges::find_if(found, [&numbered](const ScannedService& each) {
+            return each.original_network == numbered.service.original_network
+                && each.transport_stream == numbered.service.transport_stream && each.service == numbered.service.service;
+        });
+        // Numbering only hands back services it was given.
+        const MultiplexKey multiplex = carried_by[static_cast<std::size_t>(first - found.begin())];
+        report.services.push_back(ReceivedService{std::move(numbered), multiplex});
+    }
     return report;
 }
 

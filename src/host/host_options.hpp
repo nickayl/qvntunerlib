@@ -1,0 +1,48 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "domain/frequency.hpp"
+
+namespace qvn::host {
+
+/// @brief Holds what the command line asked of the host.
+struct HostOptions {
+    /// @brief The tuner as TSDuck names it.
+    std::string device = ":0";
+    /// @brief The IPv4 address the device is served on.
+    std::string listen = "127.0.0.1";
+    /// @brief The port the documents and the channels are served on.
+    std::uint16_t port = 5004;
+    /// @brief Whether discovery requests on the network are answered.
+    bool discovery = false;
+    /// @brief The identifier clients keep the device by.
+    std::uint32_t device_id = 0x10AB12CD;
+    /// @brief The name a person reads.
+    std::string name = "Quven tuner";
+    /// @brief Whether detail is logged.
+    bool verbose = false;
+    /// @brief The carriers to scan, each once, in the order given.
+    std::vector<domain::Frequency> carriers;
+};
+
+/// @brief Reads the command line of the host.
+class HostOptionsReader final {
+public:
+    /// @brief The options the host accepts, one per line.
+    static constexpr std::string_view usage =
+        "usage: qvntuner --carrier <hertz> [--carrier <hertz>]... [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
+        "                [--device-id <8 hex digits>] [--name <text>] [--discovery] [--verbose]\n";
+
+    /// @brief Reads the arguments that follow the program name.
+    /// @param arguments The arguments.
+    /// @return The options, or a sentence naming the first argument refused. At least one carrier is required.
+    [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
+};
+
+} // namespace qvn::host

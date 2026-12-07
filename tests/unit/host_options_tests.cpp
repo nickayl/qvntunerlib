@@ -1,0 +1,95 @@
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include "host/host_options.hpp"
+#include "refusal.hpp"
+
+using Catch::Matchers::ContainsSubstring;
+using qvn::host::HostOptionsReader;
+
+namespace {
+
+auto read(std::vector<std::string_view> arguments)
+{
+    return HostOptionsReader().read(arguments);
+}
+
+} // namespace
+
+TEST_CASE("Carriers alone give a device on loopback with discovery off", "[host][options]")
+{
+    const auto options = read({"--carrier", "546000000", "--carrier", "682000000", "--carrier", "546000000"});
+
+    REQUIRE(options.has_value());
+    CHECK(options->device == ":0");
+    CHECK(options->listen == "127.0.0.1");
+    CHECK(options->port == 5004);
+    CHECK_FALSE(options->discovery);
+    CHECK_FALSE(options->verbose);
+    REQUIRE(options->carriers.size() == 2);
+    CHECK(options->carriers[0].hertz() == 546'000'000);
+    CHECK(options->carriers[1].hertz() == 682'000'000);
+}
+
+TEST_CASE("Every option is read", "[host][options]")
+{
+    const auto options = read({"--device", ":1", "--listen", "0.0.0.0", "--port", "65535", "--device-id", "1070a1b2", "--name", "Sala",
+        "--discovery", "--verbose", "--carrier", "546000000"});
+
+    REQUIRE(options.has_value());
+    CHECK(options->device == ":1");
+    CHECK(options->listen == "0.0.0.0");
+    CHECK(options->port == 65535);
+    CHECK(options->device_id == 0x1070A1B2);
+    CHECK(options->name == "Sala");
+    CHECK(options->discovery);
+    CHECK(options->verbose);
+}
+
+TEST_CASE("A command line without a carrier is refused", "[host][options]")
+{
+    CHECK(refusal_of(read({})) == "no carrier to scan");
+    CHECK(refusal_of(read({"--discovery"})) == "no carrier to scan");
+}
+
+TEST_CASE("A value that is not what its option takes is refused by name", "[host][options]")
+{
+    const std::vector<std::vector<std::string_view>> refused{
+        {"--carrier", "0"},           {"--carrier", "546000000Hz"}, {"--carrier", "-1"},         {"--carrier", "99999999999999999999"},
+        {"--carrier", ""},            {"--port", "0"},              {"--port", "65536"},         {"--port", "80a"},
+        {"--listen", "localhost"},    {"--listen", "1.2.3"},        {"--listen", "1.2.3.256"},   {"--listen", "1.2.3.4.5"},
+        {"--listen", "1..3.4"},       {"--listen", "1.2.3.4."},     {"--device-id", "FFFFFFFF"}, {"--device-id", "00000000"},
+        {"--device-id", "10AB12C"},   {"--device-id", "10AB12CDE"}, {"--device-id", "10AB12CG"}, {"--name", ""},
+        {"--name", "a\"b"},           {"--name", "a\\b"},           {"--name", "caff\xC3\xA8"},  {"--name", std::string_view("a\nb")},
+        {"--device", ""},
+    };
+
+    for (std::vector<std::string_view> arguments : refused) {
+        arguments.insert(arguments.end(), {"--carrier", "546000000"});
+        const auto options = read(arguments);
+        INFO(arguments[0] << ' ' << arguments[1]);
+        REQUIRE_FALSE(options.has_value());
+        CHECK_THAT(options.error(), ContainsSubstring(std::string(arguments[0])));
+    }
+}
+
+TEST_CASE("A name longer than the device may carry is refused, and one at the limit is kept", "[host][options]")
+{
+    const std::string at_limit(64, 'n');
+    const std::string past_limit(65, 'n');
+
+    CHECK(read({"--carrier", "546000000", "--name", at_limit}).has_value());
+    CHECK_FALSE(read({"--carrier", "546000000", "--name", past_limit}).has_value());
+}
+
+TEST_CASE("An unknown option and an option left without its value are refused", "[host][options]")
+{
+    CHECK(refusal_of(read({"--carrier", "546000000", "--emulate"})) == "unknown option: --emulate");
+    CHECK(refusal_of(read({"546000000"})) == "unknown option: 546000000");
+    CHECK(refusal_of(read({"--carrier", "546000000", "--port"})) == "missing value of --port");
+    CHECK(refusal_of(read({"--carrier"})) == "missing value of --carrier");
+}

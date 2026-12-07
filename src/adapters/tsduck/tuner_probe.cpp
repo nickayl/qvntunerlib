@@ -100,8 +100,9 @@ int main(int argc, char* argv[])
     });
 
     for (const auto& given : report.services) {
-        std::cout << given.number << '\t' << given.service.name << '\t' << given.service.transport_stream << '/'
-                  << given.service.service.value() << '\n';
+        const application::ScannedService& service = given.numbered.service;
+        std::cout << given.numbered.number << '\t' << service.name << '\t' << service.transport_stream << '/' << service.service.value()
+                  << '\t' << given.multiplex.frequency.hertz() << '\n';
     }
     for (const auto& skipped : report.skipped) {
         std::cout << "skipped " << skipped.multiplex.frequency.hertz() << ": " << application::code_of(skipped.reason) << '\n';

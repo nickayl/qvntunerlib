@@ -1,0 +1,36 @@
+#pragma once
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+#include "application/reception.hpp"
+
+namespace qvn::adapters {
+
+/// @brief Makes TSDuck streams and filters for the tuners of this machine.
+class TsduckReception final : public application::ReceptionFactory {
+public:
+    /// @brief Makes the factory of some devices.
+    /// @param devices The devices as TSDuck names them, one per tuner index.
+    /// @param lock_wait The longest wait for a lock.
+    TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait);
+
+    /// @brief Makes the stream of one tuner.
+    /// @param tuner The zero-based index of the tuner.
+    /// @param packets Where the packets are published.
+    /// @return The stream.
+    /// @exception std::out_of_range `tuner` names no device.
+    [[nodiscard]] std::unique_ptr<application::MultiplexStream> stream(std::size_t tuner, application::PacketFanOut& packets) override;
+
+    /// @brief Makes the filter of one service.
+    /// @param service The service to keep.
+    /// @return The filter.
+    [[nodiscard]] std::unique_ptr<application::ServiceFilter> filter(domain::ServiceId service) override;
+
+private:
+    std::vector<std::string> devices_;
+    std::chrono::milliseconds lock_wait_;
+};
+
+} // namespace qvn::adapters

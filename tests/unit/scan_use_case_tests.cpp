@@ -100,9 +100,9 @@ TEST_CASE("A scan numbers the services of every carrier that locks and skips the
     const auto report = rig.use_case.scan(rig.tuner, carriers.span(), [&](const ScanProgress& step) { progress.push_back(step); });
 
     REQUIRE(report.services.size() == 3);
-    CHECK(report.services[0].number == 1);
-    CHECK(report.services[1].service.transport_stream == 10);
-    CHECK(report.services[2].number == 3);
+    CHECK(report.services[0].numbered.number == 1);
+    CHECK(report.services[1].numbered.service.transport_stream == 10);
+    CHECK(report.services[2].numbered.number == 3);
     REQUIRE(report.skipped.size() == 1);
     CHECK(report.skipped[0].reason == TunerError::no_signal);
     CHECK_FALSE(report.interrupted);
@@ -180,4 +180,19 @@ TEST_CASE("Every tuner failure carries a stable code", "[application][scan]")
     CHECK(code_of(TunerError::busy) == "tuner.busy");
     CHECK(code_of(TunerError::no_signal) == "tuner.no_signal");
     CHECK(code_of(TunerError::gone) == "tuner.gone");
+}
+TEST_CASE("Each service of a scan names the multiplex it was read from", "[application][scan]")
+{
+    Rig rig;
+    rig.tuner.on(498'000'000, {std::vector{service(10, 1, 2)}});
+    rig.tuner.on(546'000'000, {std::vector{service(20, 1, 1)}});
+    const Carriers carriers{498'000'000, 546'000'000};
+
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), {});
+
+    REQUIRE(report.services.size() == 2);
+    for (const auto& received : report.services) {
+        const std::uint64_t expected = received.numbered.service.transport_stream == 10 ? 498'000'000u : 546'000'000u;
+        CHECK(received.multiplex == key(expected));
+    }
 }

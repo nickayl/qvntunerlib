@@ -10,8 +10,13 @@ find_package(spdlog CONFIG REQUIRED)
 add_library(qvn_delivery STATIC
     delivery_frontend.cpp
     hdhomerun_discovery.cpp
+    hdhomerun_discovery_responder.cpp
     hdhomerun_documents.cpp
-    hdhomerun_frontend.cpp)
+    hdhomerun_frontend.cpp
+    udp_socket.cpp)
+if(WIN32)
+    target_link_libraries(qvn_delivery PUBLIC ws2_32)
+endif()
 add_library(qvn::delivery ALIAS qvn_delivery)
 target_include_directories(qvn_delivery PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(qvn_delivery PUBLIC qvn::application httplib::httplib spdlog::spdlog)

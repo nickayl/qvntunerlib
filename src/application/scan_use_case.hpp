@@ -27,10 +27,18 @@ struct ScanProgress {
     std::size_t services;
 };
 
+/// @brief Pairs a numbered service with the multiplex that carries it.
+struct ReceivedService {
+    /// @brief The service and its number.
+    NumberedService numbered;
+    /// @brief The multiplex the service was read from, the first when several carry it.
+    MultiplexKey multiplex;
+};
+
 /// @brief Holds what a scan found.
 struct ScanReport {
-    /// @brief The services, each with its one number, ordered by it.
-    std::vector<NumberedService> services;
+    /// @brief The services, each with its one number and its multiplex, ordered by the number.
+    std::vector<ReceivedService> services;
     /// @brief The carriers that gave nothing, in the order they were asked.
     std::vector<SkippedCarrier> skipped;
     /// @brief Whether the device left before the last carrier was asked.
