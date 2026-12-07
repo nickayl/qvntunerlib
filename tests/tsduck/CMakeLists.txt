@@ -9,6 +9,7 @@ if(NOT WIN32 OR TARGET qvn_tsduck_native)
     add_executable(qvn_tsduck_tests
         ../support/no_dialogs.cpp
         event_reader_tests.cpp
+        nit_carrier_tests.cpp
         service_filter_tests.cpp
         ts_file_tests.cpp)
     if(WIN32)

@@ -1,15 +1,21 @@
 #pragma once
 
+#include "adapters/tsduck/tsduck_platform.hpp"
 #include "application/device_inventory.hpp"
 
 namespace qvn::adapters {
 
-/// @brief Lists the tuners TSDuck finds on the machine.
+/// @brief Lists tuners with the injected platform's USB identification.
 class TsduckDeviceInventory final : public application::DeviceInventory {
 public:
-    /// @brief Gets the tuners present now, asking on a thread of its own.
-    /// @return The tuners; empty when there are none or they cannot be listed.
+    /// @brief Initializes the inventory; the platform outlives it.
+    explicit TsduckDeviceInventory(const TsduckPlatform& platform) : platform_(platform) {}
+
+    /// @brief Gets tuners now, asking on a thread of its own.
     [[nodiscard]] std::vector<application::TunerDevice> list() const override;
+
+private:
+    const TsduckPlatform& platform_;
 };
 
 } // namespace qvn::adapters

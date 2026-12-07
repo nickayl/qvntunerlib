@@ -7,13 +7,14 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <functional>
 #include <string>
 #include <vector>
 #include <utility>
 
 TEST_CASE("The C ABI rejects invalid arguments and names file errors", "[tsduck][abi]")
 {
-    CHECK(qvn_td_version() == 1);
+    CHECK(qvn_td_version() == 2);
     CHECK(qvn_td_tune(nullptr, nullptr) == QVN_TD_FAILED);
     CHECK(qvn_td_tuner_create({nullptr, 1}, 100, 1) == nullptr);
     const char path[] = "qvn-absent-abi-recording.ts";
@@ -92,7 +93,7 @@ TEST_CASE("C ABI validation refuses null arguments, oversized text and partial p
     const auto packet = [](void*, const uint8_t*, uint64_t) noexcept {};
     const auto signal = [](void*, const qvn_td_signal*) noexcept {};
     const auto ended = [](void*) noexcept {};
-    const auto device = [](void*, qvn_td_text, qvn_td_text, const qvn_td_text*, uint64_t) noexcept {};
+    const auto device = [](void*, qvn_td_text, qvn_td_text, const qvn_td_text*, uint64_t, int32_t, int32_t) noexcept {};
     CHECK(qvn_td_tuner_create({path, 1024u * 1024u + 1}, 100, 1) == nullptr);
     CHECK(qvn_td_tuner_create(source, 100, 2) == nullptr);
     CHECK(qvn_td_services(nullptr, nullptr, svc) == QVN_TD_FAILED);
@@ -202,7 +203,7 @@ namespace {
 std::array<uint8_t, 188> raw_section(uint16_t pid, std::vector<uint8_t> section, uint8_t continuity = 0)
 {
     const auto length = section.size() + 1;
-    section[1] = static_cast<uint8_t>(0xF0 | (length >> 8));
+    section[1] = static_cast<uint8_t>((section[0] == 0 ? 0xB0 : 0xF0) | (length >> 8));
     section[2] = static_cast<uint8_t>(length);
     uint32_t crc = 0xFFFFFFFF;
     for (const uint8_t byte : section) {
@@ -307,4 +308,129 @@ TEST_CASE("A filter for a missing service emits no packets from a valid programm
         [](void* context, const uint8_t*, uint64_t) noexcept { ++*static_cast<int*>(context); }) == QVN_TD_OK);
     CHECK(calls == 0);
     qvn_td_filter_destroy(filter);
+}
+
+TEST_CASE("ABI v2 validates discovery handles and does not invent carrier information for a recording", "[tsduck][abi]")
+{
+    const char source[] = "qvn-recording-that-does-not-exist.ts";
+    auto* tuner = qvn_td_tuner_create({source, sizeof(source) - 1}, 100, QVN_TD_SOURCE_RECORDING);
+    REQUIRE(tuner);
+    const auto carrier = [](void*, const qvn_td_carrier*) noexcept {};
+    CHECK(qvn_td_actual_carrier(nullptr, nullptr, carrier) == QVN_TD_FAILED);
+    CHECK(qvn_td_discoveries(nullptr, nullptr, carrier) == QVN_TD_FAILED);
+    CHECK(qvn_td_actual_carrier(tuner, nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_discoveries(tuner, nullptr, nullptr) == QVN_TD_FAILED);
+    int called = 0;
+    const auto count = [](void* p, const qvn_td_carrier*) noexcept { ++*static_cast<int*>(p); };
+    CHECK(qvn_td_actual_carrier(tuner, &called, count) == QVN_TD_OK);
+    CHECK(qvn_td_discoveries(tuner, &called, count) == QVN_TD_OK);
+    CHECK(called == 0);
+    qvn_td_tuner_destroy(tuner);
+}
+
+TEST_CASE("Recording inventory has no USB identity and clearing a notice receiver is safe", "[tsduck][abi]")
+{
+    struct Identity { int calls = 0; int32_t vendor = 0; int32_t product = 0; } identity;
+    CHECK(qvn_td_inventory(QVN_TD_SOURCE_RECORDING, &identity,
+        [](void* context, qvn_td_text, qvn_td_text, const qvn_td_text*, uint64_t, int32_t vendor, int32_t product) noexcept {
+            auto& seen = *static_cast<Identity*>(context);
+            ++seen.calls;
+            seen.vendor = vendor;
+            seen.product = product;
+        }) == QVN_TD_OK);
+    CHECK(identity.calls == 1);
+    CHECK(identity.vendor == -1);
+    CHECK(identity.product == -1);
+    int32_t quality_notice = 0;
+    CHECK(qvn_td_set_notice_cb(&quality_notice, [](void* context, int32_t notice) noexcept {
+        *static_cast<int32_t*>(context) = notice;
+    }) == QVN_TD_OK);
+    CHECK((quality_notice == QVN_TD_NOTICE_QUALITY_AVAILABLE || quality_notice == QVN_TD_NOTICE_QUALITY_UNAVAILABLE));
+    CHECK(qvn_td_set_notice_cb(nullptr, nullptr) == QVN_TD_OK);
+}
+
+TEST_CASE("ABI v2 carries NIT discoveries, actual generation and explicit pipe refusals across the DLL", "[tsduck][abi]")
+{
+    using namespace std::chrono_literals;
+    const auto base = std::filesystem::temp_directory_path() /
+        ("qvn-abi-t2-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto xml = base, recording = base;
+    xml += ".xml";
+    recording += ".ts";
+    struct Cleanup {
+        std::filesystem::path xml, recording;
+        ~Cleanup() { std::error_code error; std::filesystem::remove(xml, error); std::filesystem::remove(recording, error); }
+    } cleanup{xml, recording};
+    const auto pat = raw_section(0, {0, 0, 0, 0, 0xCB, 0xC1, 0, 0, 0, 0, 0xE0, 0x10, 0x06, 0x0F, 0xE1, 0x00});
+    const auto sdt = described_service({'T','V'});
+    std::vector<uint8_t> nit{0x40, 0, 0, 0, 1, 0xC1, 0, 0, 0xF0, 0, 0xF0, 0};
+    constexpr uint32_t frequency_units = 54600000;
+    for (const uint8_t pipe : {uint8_t(0), uint8_t(1)}) {
+        const std::array<uint8_t, 21> transport{
+            0, static_cast<uint8_t>(0xCB + pipe), 0x21, 0x7C, 0xF0, 15, 0x7F, 13,
+            0x04, pipe, 0, 22, 0x03, 0, 0, 0,
+            static_cast<uint8_t>(frequency_units >> 24), static_cast<uint8_t>(frequency_units >> 16),
+            static_cast<uint8_t>(frequency_units >> 8), static_cast<uint8_t>(frequency_units), 0
+        };
+        nit.insert(nit.end(), transport.begin(), transport.end());
+    }
+    nit[11] = static_cast<uint8_t>(nit.size() - 12);
+    const auto network = raw_section(0x10, std::move(nit));
+    std::array<uint8_t, 188> null_packet{};
+    null_packet.fill(0xFF);
+    null_packet[0] = 0x47;
+    null_packet[1] = 0x1F;
+    null_packet[2] = 0xFF;
+    null_packet[3] = 0x10;
+    {
+        std::ofstream file(recording, std::ios::binary);
+        for (const auto& bytes : {pat, sdt, network}) {
+            file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        }
+        for (int at = 0; at < 100; ++at) {
+            file.write(reinterpret_cast<const char*>(null_packet.data()), static_cast<std::streamsize>(null_packet.size()));
+        }
+        REQUIRE(file.good());
+    }
+    {
+        std::string name;
+        for (const auto each : recording.generic_u8string()) {
+            if (each == u8'&') { name += "&amp;"; }
+            else if (each == u8'"') { name += "&quot;"; }
+            else if (each == u8'<') { name += "&lt;"; }
+            else { name.push_back(static_cast<char>(each)); }
+        }
+        std::ofstream file(xml);
+        file << "<tsduck><tuner type=\"DVB-T\"/><channel frequency=\"546000000\" delivery=\"DVB-T2\""
+            << " bandwidth=\"8000000\" file=\"" << name << "\"/></tsduck>";
+        REQUIRE(file.good());
+    }
+    auto xml_utf8 = xml.u8string();
+    const std::string source(xml_utf8.begin(), xml_utf8.end());
+    auto* tuner = qvn_td_tuner_create({source.data(), source.size()}, 500, QVN_TD_SOURCE_DEVICE);
+    REQUIRE(tuner);
+    const auto destroy = [&] { qvn_td_tuner_destroy(tuner); };
+    struct Guard { std::function<void()> action; ~Guard() { action(); } } guard{destroy};
+    const auto discard = [](void*, const qvn_td_service*) noexcept {};
+    const auto capture = [](void* raw, const qvn_td_carrier* value) noexcept {
+        try { static_cast<std::vector<qvn_td_carrier>*>(raw)->push_back(*value); } catch (...) {}
+    };
+    qvn_td_carrier carrier{546000000, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 1};
+    REQUIRE(qvn_td_tune(tuner, &carrier) == QVN_TD_OK);
+    CHECK(qvn_td_services(tuner, nullptr, discard) == QVN_TD_PLP_REQUIRED);
+    std::vector<qvn_td_carrier> found, actual;
+    CHECK(qvn_td_discoveries(tuner, &found, capture) == QVN_TD_OK);
+    CHECK(qvn_td_actual_carrier(tuner, &actual, capture) == QVN_TD_OK);
+    REQUIRE(found.size() == 2);
+    REQUIRE(actual.size() == 1);
+    CHECK(found[0].plp == 0);
+    CHECK(found[1].plp == 1);
+    CHECK(actual[0].second_generation == 1);
+    CHECK(actual[0].plp == -1);
+    carrier.plp = 0;
+    CHECK(qvn_td_tune(tuner, &carrier) == QVN_TD_OK);
+    CHECK(qvn_td_services(tuner, nullptr, discard) == QVN_TD_OK);
+    carrier.plp = 1;
+    CHECK(qvn_td_tune(tuner, &carrier) == QVN_TD_OK);
+    CHECK(qvn_td_services(tuner, nullptr, discard) == QVN_TD_PLP_UNSUPPORTED);
 }

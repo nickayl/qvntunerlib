@@ -50,6 +50,8 @@ struct SignalReading {
     std::optional<SignalMeasure> strength;
     /// @brief The signal to noise ratio, when the driver states it.
     std::optional<SignalMeasure> noise_ratio;
+    /// @brief The driver-reported fraction of successfully extracted data, when available.
+    std::optional<SignalMeasure> quality{};
 };
 
 /// @brief Keeps the last reading of each tuner that is open, for any number of threads.

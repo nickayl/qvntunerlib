@@ -10,6 +10,8 @@
 
 namespace qvn::adapters {
 
+class TsduckPlatform;
+
 /// @brief Makes TSDuck streams and filters for the tuners of this machine.
 class TsduckReception final : public application::ReceptionFactory {
 public:
@@ -19,7 +21,7 @@ public:
     /// @param events The store the events every tuner reads are kept in; it outlives this object.
     /// @param signal The board every tuner reads its signal onto; it outlives this object.
     TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events,
-        application::SignalBoard& signal);
+        application::SignalBoard& signal, const TsduckPlatform& platform);
 
     /// @brief Makes the stream of one tuner.
     /// @param tuner The zero-based index of the tuner.
@@ -38,6 +40,7 @@ private:
     std::chrono::milliseconds lock_wait_;
     application::GuideStore& events_;
     application::SignalBoard& signal_;
+    const TsduckPlatform& platform_;
 };
 
 } // namespace qvn::adapters

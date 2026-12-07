@@ -15,18 +15,18 @@ TsduckBackend::TsduckBackend(application::BackendRequest request) : request_(std
 
 std::unique_ptr<application::Tuner> TsduckBackend::tuner(std::size_t) const
 {
-    return std::make_unique<TsduckTuner>(request_.source, request_.lock_wait);
+    return std::make_unique<TsduckTuner>(request_.source, request_.lock_wait, TsduckPlatform::instance());
 }
 
 std::unique_ptr<application::ReceptionFactory> TsduckBackend::reception(application::GuideStore& events,
     application::SignalBoard& signal) const
 {
-    return std::make_unique<TsduckReception>(std::vector<std::string>{request_.source}, request_.lock_wait, events, signal);
+    return std::make_unique<TsduckReception>(std::vector<std::string>{request_.source}, request_.lock_wait, events, signal, TsduckPlatform::instance());
 }
 
 std::unique_ptr<application::DeviceInventory> TsduckBackend::inventory() const
 {
-    return std::make_unique<TsduckDeviceInventory>();
+    return std::make_unique<TsduckDeviceInventory>(TsduckPlatform::instance());
 }
 
 TsFileBackend::TsFileBackend(application::BackendRequest request) : request_(std::move(request)) {}

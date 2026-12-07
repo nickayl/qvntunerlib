@@ -10,6 +10,7 @@
 
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
+#include "adapters/tsduck/tsduck_platform.hpp"
 #include "application/scan_use_case.hpp"
 
 using namespace qvn;
@@ -23,7 +24,7 @@ int stream(const char* device, const domain::Frequency frequency, int seconds)
     const auto reader = packets.subscribe();
     application::GuideStore events(4096);
     application::SignalBoard signal(1);
-    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0);
+    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, adapters::TsduckPlatform::instance());
     const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
     if (const auto started = source.start(multiplex); !started) {
         std::cout << "not started: " << application::code_of(started.error()) << '\n';
@@ -94,7 +95,7 @@ int main(int argc, char* argv[])
         carriers.push_back(&multiplex);
     }
 
-    adapters::TsduckTuner tuner(argv[1], std::chrono::seconds(8));
+    adapters::TsduckTuner tuner(argv[1], std::chrono::seconds(8), adapters::TsduckPlatform::instance());
     const application::ChannelNumbering numbering;
     const application::ScanUseCase scan(numbering, [] { std::this_thread::sleep_for(std::chrono::seconds(4)); });
     const auto report = scan.scan(tuner, carriers, [](const application::ScanProgress& step) {

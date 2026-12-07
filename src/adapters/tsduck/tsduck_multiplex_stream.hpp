@@ -11,6 +11,8 @@
 
 namespace qvn::adapters {
 
+class TsduckPlatform;
+
 /// @brief Reads a whole multiplex from a tuner on a thread of its own and publishes its packets.
 class TsduckMultiplexStream final : public application::MultiplexStream {
 public:
@@ -22,10 +24,10 @@ public:
     /// @param signal The board the signal is read onto about once a second; it outlives this object.
     /// @param tuner The index the board knows this tuner by.
     TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner);
+        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, const TsduckPlatform& platform);
 
     /// @brief Makes a stream with callbacks that receive its output.
-    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output);
+    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output, const TsduckPlatform& platform);
 
     /// @brief Stops reading and waits for the reading thread.
     ~TsduckMultiplexStream() override;
@@ -43,6 +45,7 @@ private:
     std::string device_;
     std::chrono::milliseconds lock_wait_;
     StreamOutput output_;
+    const TsduckPlatform& platform_;
     std::jthread reading_;
 };
 

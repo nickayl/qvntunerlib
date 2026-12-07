@@ -20,6 +20,10 @@ enum class TunerError {
     gone,
     /// @brief The tuner failed in a way this build does not name.
     failed,
+    /// @brief Multiple DVB-T2 pipes were announced, but none was selected.
+    plp_required,
+    /// @brief The platform cannot select the requested DVB-T2 pipe.
+    plp_unsupported,
 };
 
 /// @brief Gets the stable code of a tuner failure.
@@ -36,6 +40,10 @@ enum class TunerError {
         return "tuner.gone";
     case TunerError::failed:
         return "tuner.failed";
+    case TunerError::plp_required:
+        return "tuner.plp_required";
+    case TunerError::plp_unsupported:
+        return "tuner.plp_unsupported";
     }
     return "tuner.unknown";
 }

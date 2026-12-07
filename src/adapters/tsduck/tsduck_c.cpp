@@ -1,4 +1,6 @@
 #include "adapters/tsduck/tsduck_c.h"
+#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/bda/bda_vendor_extensions.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -51,6 +53,8 @@ int32_t call_tuner(qvn_td_tuner* handle, F&& operation) noexcept
             case QVN_TD_NO_SIGNAL: handle->diagnostic = "tuner.no_signal"; break;
             case QVN_TD_GONE: handle->diagnostic = "tuner.gone"; break;
             case QVN_TD_FAILED: handle->diagnostic = "tuner.failed"; break;
+            case QVN_TD_PLP_REQUIRED: handle->diagnostic = "tuner.plp_required"; break;
+            case QVN_TD_PLP_UNSUPPORTED: handle->diagnostic = "tuner.plp_unsupported"; break;
             default: handle->diagnostic = "tuner.unknown"; break;
             }
         }
@@ -76,6 +80,8 @@ int32_t status(application::TunerError error)
     case application::TunerError::no_signal: return QVN_TD_NO_SIGNAL;
     case application::TunerError::gone: return QVN_TD_GONE;
     case application::TunerError::failed: return QVN_TD_FAILED;
+    case application::TunerError::plp_required: return QVN_TD_PLP_REQUIRED;
+    case application::TunerError::plp_unsupported: return QVN_TD_PLP_UNSUPPORTED;
     }
     return QVN_TD_FAILED;
 }
@@ -101,33 +107,6 @@ std::span<const uint8_t> packet_span(const uint8_t* data, uint64_t size)
         throw std::invalid_argument("packets");
     }
     return {data, static_cast<std::size_t>(size)};
-}
-
-std::unique_ptr<domain::Multiplex> carrier(const qvn_td_carrier& value)
-{
-    const auto frequency = domain::Frequency::from_hertz(value.hz);
-    if (!frequency) { throw std::invalid_argument("frequency"); }
-    switch (value.delivery) {
-    case QVN_TD_TERRESTRIAL: {
-        std::optional<domain::Plp> pipe;
-        if (value.plp != -1) { pipe = domain::Plp::from(value.plp).value(); }
-        if (value.bandwidth == 0) { throw std::invalid_argument("bandwidth"); }
-        return std::make_unique<domain::TerrestrialMultiplex>(*frequency, value.bandwidth, pipe);
-    }
-    case QVN_TD_CABLE:
-        if (value.symbol_rate == 0) { throw std::invalid_argument("symbol rate"); }
-        return std::make_unique<domain::CableMultiplex>(*frequency, value.symbol_rate);
-    case QVN_TD_SATELLITE: {
-        if (value.symbol_rate == 0 || value.polarisation < QVN_TD_HORIZONTAL || value.polarisation > QVN_TD_RIGHT ||
-            (value.second_generation != 0 && value.second_generation != 1)) {
-            throw std::invalid_argument("satellite");
-        }
-        return std::make_unique<domain::SatelliteMultiplex>(*frequency,
-            static_cast<domain::Polarisation>(value.polarisation), value.symbol_rate, value.second_generation != 0);
-    }
-    case QVN_TD_ATSC: return std::make_unique<domain::AtscMultiplex>(*frequency);
-    }
-    throw std::invalid_argument("delivery");
 }
 
 int32_t services(const std::expected<std::vector<application::ScannedService>, application::TunerError>& listed,
@@ -162,7 +141,27 @@ qvn_td_measure measure_of(const std::optional<application::SignalMeasure>& measu
 
 } // namespace
 
-uint32_t QVN_TD_CALL qvn_td_version(void) { return 1; }
+uint32_t QVN_TD_CALL qvn_td_version(void) { return QVN_TD_ABI_VERSION; }
+
+int32_t QVN_TD_CALL qvn_td_set_notice_cb(void* context, qvn_td_notice_cb callback)
+{
+    return call([&]() -> int32_t {
+        if (!callback) {
+            adapters::BdaVendorExtensions::shared().set_notice({});
+        } else {
+            adapters::BdaVendorExtensions::shared().set_notice([=](adapters::BdaNotice notice) {
+                switch (notice) {
+                case adapters::BdaNotice::unknown_device: callback(context, QVN_TD_NOTICE_BDA_UNKNOWN); break;
+                case adapters::BdaNotice::uncalibrated_measure: callback(context, QVN_TD_NOTICE_BDA_UNCALIBRATED); break;
+                case adapters::BdaNotice::malformed_id: callback(context, QVN_TD_NOTICE_BDA_MALFORMED); break;
+                }
+            });
+            callback(context, adapters::TsduckPlatform::instance().supports_quality() ? QVN_TD_NOTICE_QUALITY_AVAILABLE
+                : QVN_TD_NOTICE_QUALITY_UNAVAILABLE);
+        }
+        return QVN_TD_OK;
+    });
+}
 
 qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_ms, int32_t source_kind)
 {
@@ -170,7 +169,7 @@ qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_
         auto named = text(source);
         std::unique_ptr<application::Tuner> tuner;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { tuner = std::make_unique<adapters::TsFileTuner>(file_path(named)); }
-        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms)); }
+        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms), adapters::TsduckPlatform::instance()); }
         else { return static_cast<qvn_td_tuner*>(nullptr); }
         return new qvn_td_tuner{std::move(tuner)};
     });
@@ -182,7 +181,7 @@ int32_t QVN_TD_CALL qvn_td_tune(qvn_td_tuner* handle, const qvn_td_carrier* valu
 {
     return call_tuner(handle, [&]() -> int32_t {
         if (!value) { throw std::invalid_argument("carrier"); }
-        const auto result = handle->value->tune(*carrier(*value));
+        const auto result = handle->value->tune(*adapters::carrier_from_wire(*value));
         return result ? QVN_TD_OK : status(result.error());
     });
 }
@@ -195,6 +194,36 @@ int32_t QVN_TD_CALL qvn_td_services(qvn_td_tuner* handle, void* context, qvn_td_
     });
 }
 
+int32_t QVN_TD_CALL qvn_td_actual_carrier(qvn_td_tuner* handle, void* context, qvn_td_carrier_cb callback)
+{
+    return call([&]() -> int32_t {
+        if (!handle || !callback) { return QVN_TD_FAILED; }
+        if (const auto* discovery = dynamic_cast<const application::CarrierDiscovery*>(handle->value.get())) {
+            if (const auto actual = discovery->actual_carrier()) {
+                adapters::CarrierWireWriter writer;
+                const auto wire = actual->accept(writer);
+                callback(context, &wire);
+            }
+        }
+        return QVN_TD_OK;
+    });
+}
+
+int32_t QVN_TD_CALL qvn_td_discoveries(qvn_td_tuner* handle, void* context, qvn_td_carrier_cb callback)
+{
+    return call([&]() -> int32_t {
+        if (!handle || !callback) { return QVN_TD_FAILED; }
+        if (const auto* discovery = dynamic_cast<const application::CarrierDiscovery*>(handle->value.get())) {
+            adapters::CarrierWireWriter writer;
+            for (const auto& each : discovery->discovered_carriers()) {
+                if (!each) { continue; }
+                const auto wire = each->accept(writer);
+                callback(context, &wire);
+            }
+        }
+        return QVN_TD_OK;
+    });
+}
 qvn_td_text QVN_TD_CALL qvn_td_last_failure(qvn_td_tuner* handle)
 {
     return handle ? qvn_td_text{handle->diagnostic.data(), handle->diagnostic.size()} : qvn_td_text{nullptr, 0};
@@ -204,11 +233,13 @@ int32_t QVN_TD_CALL qvn_td_inventory(int32_t source_kind, void* context, qvn_td_
 {
     return call([&]() -> int32_t {
         if (!callback || (source_kind != QVN_TD_SOURCE_DEVICE && source_kind != QVN_TD_SOURCE_RECORDING)) { return QVN_TD_FAILED; }
-        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory().list();
+        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(adapters::TsduckPlatform::instance()).list();
         for (const auto& device : listed) {
             std::vector<qvn_td_text> systems;
             for (const auto& system : device.systems) { systems.push_back(text(system)); }
-            callback(context, text(device.name), text(device.detail), systems.data(), systems.size());
+            callback(context, text(device.name), text(device.detail), systems.data(), systems.size(),
+                device.vendor_id ? static_cast<int32_t>(*device.vendor_id) : -1,
+                device.product_id ? static_cast<int32_t>(*device.product_id) : -1);
         }
         return QVN_TD_OK;
     });
@@ -223,7 +254,7 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
             [=](std::span<const uint8_t> read) { packets(context, read.data(), read.size()); },
             [=](application::GuideEvent event) { event_to(event, context, events); },
             [=](const application::SignalReading& reading) {
-                const qvn_td_signal value{reading.locked ? 1 : 0, measure_of(reading.strength), measure_of(reading.noise_ratio)};
+                const qvn_td_signal value{reading.locked ? 1 : 0, measure_of(reading.strength), measure_of(reading.noise_ratio), measure_of(reading.quality)};
                 signal(context, &value);
             },
             [=] { end(context); }
@@ -232,7 +263,7 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
         std::unique_ptr<application::MultiplexStream> stream;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { stream = std::make_unique<adapters::TsFileMultiplexStream>(file_path(named), std::move(output)); }
         else if (source_kind == QVN_TD_SOURCE_DEVICE) { stream = std::make_unique<adapters::TsduckMultiplexStream>(std::move(named),
-            std::chrono::milliseconds(wait_ms), std::move(output)); }
+            std::chrono::milliseconds(wait_ms), std::move(output), adapters::TsduckPlatform::instance()); }
         else { return static_cast<qvn_td_stream*>(nullptr); }
         return new qvn_td_stream{std::move(stream)};
     });
@@ -244,7 +275,7 @@ int32_t QVN_TD_CALL qvn_td_stream_start(qvn_td_stream* handle, const qvn_td_carr
 {
     return call([&]() -> int32_t {
         if (!handle || !value) { return QVN_TD_FAILED; }
-        const auto result = handle->value->start(*carrier(*value));
+        const auto result = handle->value->start(*adapters::carrier_from_wire(*value));
         return result ? QVN_TD_OK : status(result.error());
     });
 }

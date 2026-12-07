@@ -9,15 +9,16 @@
 namespace qvn::adapters {
 
 class TsduckSession;
+class TsduckPlatform;
 
 /// @brief Drives a tuner of the machine through TSDuck: BDA on Windows, the DVB API on Linux.
 /// @details On Windows the adapter is made, used and destroyed on one thread, which it initializes for COM.
-class TsduckTuner final : public application::Tuner {
+class TsduckTuner final : public application::Tuner, public application::CarrierDiscovery {
 public:
     /// @brief Makes the adapter of one device; the device is opened by the first tune.
     /// @param device The device as TSDuck names it, such as ":0" for the first adapter.
     /// @param lock_wait The longest wait for a lock, and for the tables of a multiplex.
-    TsduckTuner(std::string device, std::chrono::milliseconds lock_wait);
+    TsduckTuner(std::string device, std::chrono::milliseconds lock_wait, const TsduckPlatform& platform);
 
     ~TsduckTuner() override;
     TsduckTuner(const TsduckTuner&) = delete;
@@ -29,12 +30,20 @@ public:
     /// @inheritdoc
     [[nodiscard]] std::expected<std::vector<application::ScannedService>, application::TunerError> read_services() override;
 
+    /// @inheritdoc
+    [[nodiscard]] std::shared_ptr<const domain::Multiplex> actual_carrier() const override { return actual_; }
+
+    /// @inheritdoc
+    [[nodiscard]] std::vector<std::shared_ptr<const domain::Multiplex>> discovered_carriers() const override { return discoveries_; }
+
     /// @brief Gets what TSDuck said about the last failure.
     /// @return The message, empty after a success.
     [[nodiscard]] const std::string& last_failure() const noexcept;
 
 private:
     std::unique_ptr<TsduckSession> session_;
+    std::shared_ptr<const domain::Multiplex> actual_;
+    std::vector<std::shared_ptr<const domain::Multiplex>> discoveries_;
 };
 
 } // namespace qvn::adapters

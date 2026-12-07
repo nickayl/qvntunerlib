@@ -1,5 +1,6 @@
 #include "adapters/tsduck/tsduck_backend.hpp"
 #include "adapters/tsduck/tsduck_c.h"
+#include "adapters/tsduck/tsduck_carrier_wire.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -11,7 +12,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <spdlog/spdlog.h>
 #include <limits>
 #include <stdexcept>
 #include <utility>
@@ -21,39 +24,70 @@ namespace {
 
 using namespace application;
 
+void QVN_TD_CALL on_notice(void*, int32_t notice) noexcept
+{
+    try {
+        const auto logger = spdlog::default_logger();
+        switch (notice) {
+        case QVN_TD_NOTICE_BDA_UNKNOWN:
+            SPDLOG_LOGGER_WARN(logger, "BDA model not registered; using generic lock-only signal");
+            break;
+        case QVN_TD_NOTICE_BDA_UNCALIBRATED:
+            SPDLOG_LOGGER_DEBUG(logger, "BDA model has no supported calibrated power or SNR interface");
+            break;
+        case QVN_TD_NOTICE_QUALITY_AVAILABLE:
+            SPDLOG_LOGGER_INFO(logger, "TSDuck SDK supports a separate signal quality measure");
+            break;
+        case QVN_TD_NOTICE_QUALITY_UNAVAILABLE:
+            SPDLOG_LOGGER_INFO(logger, "TSDuck SDK does not expose a separate signal quality measure");
+            break;
+        case QVN_TD_NOTICE_BDA_MALFORMED:
+            SPDLOG_LOGGER_DEBUG(logger, "BDA device path contains malformed USB model identifiers");
+            break;
+        default: {
+            static std::atomic_flag reported{};
+            if (!reported.test_and_set()) { SPDLOG_LOGGER_WARN(logger, "Unknown TSDuck ABI notice"); }
+            break;
+        }
+        }
+    } catch (...) {}
+}
 class Bridge final {
 public:
     Bridge()
     {
         std::wstring executable(32768, L'\0');
         const auto size = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (size == 0 || size >= executable.size()) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 1"); }
+        if (size == 0 || size >= executable.size()) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 2"); }
         executable.resize(size);
         executable.resize(executable.find_last_of(L"\\/") + 1);
         executable += L"qvn_tsduck_bridge.dll";
         module_ = LoadLibraryExW(executable.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!module_) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 1; Win32 error " + std::to_string(GetLastError())); }
+        if (!module_) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 2; Win32 error " + std::to_string(GetLastError())); }
         try {
             version = load<decltype(version)>("qvn_td_version");
             const auto actual = version();
-            if (actual != 1) { throw std::runtime_error("qvn_tsduck_bridge.dll: found " + std::to_string(actual) + ", expected 1"); }
+            if (actual != QVN_TD_ABI_VERSION) { throw std::runtime_error("qvn_tsduck_bridge.dll: found " + std::to_string(actual) + ", expected 2"); }
 #define QVN_RESOLVE(name) name = load<decltype(name)>("qvn_td_" #name)
             QVN_RESOLVE(tuner_create); QVN_RESOLVE(tuner_destroy); QVN_RESOLVE(tune); QVN_RESOLVE(services);
-            QVN_RESOLVE(last_failure); QVN_RESOLVE(inventory); QVN_RESOLVE(stream_create); QVN_RESOLVE(stream_destroy);
+            QVN_RESOLVE(last_failure); QVN_RESOLVE(actual_carrier); QVN_RESOLVE(discoveries); QVN_RESOLVE(set_notice_cb); QVN_RESOLVE(inventory); QVN_RESOLVE(stream_create); QVN_RESOLVE(stream_destroy);
             QVN_RESOLVE(stream_start); QVN_RESOLVE(stream_stop); QVN_RESOLVE(filter_create); QVN_RESOLVE(filter_destroy);
             QVN_RESOLVE(filter_read); QVN_RESOLVE(event_reader_create); QVN_RESOLVE(event_reader_read);
             QVN_RESOLVE(event_reader_destroy); QVN_RESOLVE(services_read);
 #undef QVN_RESOLVE
+            if (set_notice_cb(nullptr, on_notice) != QVN_TD_OK) {
+                throw std::runtime_error("TSDuck ABI notice registration failed");
+            }
         } catch (...) { FreeLibrary(module_); throw; }
     }
 
-    ~Bridge() { FreeLibrary(module_); }
+    ~Bridge() { (void)set_notice_cb(nullptr, nullptr); FreeLibrary(module_); }
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
 
 #define QVN_PROC(name) decltype(&qvn_td_##name) name = nullptr
     QVN_PROC(version); QVN_PROC(tuner_create); QVN_PROC(tuner_destroy); QVN_PROC(tune); QVN_PROC(services);
-    QVN_PROC(last_failure); QVN_PROC(inventory); QVN_PROC(stream_create); QVN_PROC(stream_destroy);
+    QVN_PROC(last_failure); QVN_PROC(actual_carrier); QVN_PROC(discoveries); QVN_PROC(set_notice_cb); QVN_PROC(inventory); QVN_PROC(stream_create); QVN_PROC(stream_destroy);
     QVN_PROC(stream_start); QVN_PROC(stream_stop); QVN_PROC(filter_create); QVN_PROC(filter_destroy);
     QVN_PROC(filter_read); QVN_PROC(event_reader_create); QVN_PROC(event_reader_read); QVN_PROC(event_reader_destroy);
     QVN_PROC(services_read);
@@ -64,7 +98,7 @@ private:
     Function load(const char* name) const
     {
         const auto address = GetProcAddress(module_, name);
-        if (!address) { throw std::runtime_error(std::string("qvn_tsduck_bridge.dll: expected ABI 1, missing function ") + name); }
+        if (!address) { throw std::runtime_error(std::string("qvn_tsduck_bridge.dll: expected ABI 2, missing function ") + name); }
         // Win32 specifies GetProcAddress for typed function pointers.
         static_assert(sizeof(Function) == sizeof(address));
         return std::bit_cast<Function>(address);
@@ -93,6 +127,8 @@ TunerError error_of(int32_t status)
     case QVN_TD_NO_SIGNAL: return TunerError::no_signal;
     case QVN_TD_GONE: return TunerError::gone;
     case QVN_TD_FAILED: return TunerError::failed;
+    case QVN_TD_PLP_REQUIRED: return TunerError::plp_required;
+    case QVN_TD_PLP_UNSUPPORTED: return TunerError::plp_unsupported;
     }
     return TunerError::failed;
 }
@@ -110,28 +146,6 @@ uint32_t wait_of(std::chrono::milliseconds wait)
     }
     return static_cast<uint32_t>(wait.count());
 }
-
-class CarrierWriter final : public domain::MultiplexVisitor<qvn_td_carrier> {
-public:
-    qvn_td_carrier visit(const domain::TerrestrialMultiplex& mux) override
-    {
-        return {mux.frequency().hertz(), mux.bandwidth_hertz(), 0, QVN_TD_TERRESTRIAL,
-            mux.plp() ? static_cast<int32_t>(mux.plp()->value()) : -1, 0, 0};
-    }
-    qvn_td_carrier visit(const domain::CableMultiplex& mux) override
-    {
-        return {mux.frequency().hertz(), 0, mux.symbol_rate(), QVN_TD_CABLE, -1, 0, 0};
-    }
-    qvn_td_carrier visit(const domain::SatelliteMultiplex& mux) override
-    {
-        return {mux.frequency().hertz(), 0, mux.symbol_rate(), QVN_TD_SATELLITE, -1,
-            static_cast<int32_t>(mux.polarisation()), mux.second_generation() ? 1 : 0};
-    }
-    qvn_td_carrier visit(const domain::AtscMultiplex& mux) override
-    {
-        return {mux.frequency().hertz(), 0, 0, QVN_TD_ATSC, -1, 0, 0};
-    }
-};
 
 template<typename T>
 struct CallbackOutput {
@@ -178,7 +192,14 @@ std::optional<SignalMeasure> measure_of(const qvn_td_measure& measure)
     return std::nullopt;
 }
 
-class TunerProxy final : public Tuner {
+void QVN_TD_CALL on_carrier(void* context, const qvn_td_carrier* carrier) noexcept
+{
+    auto& output = *static_cast<CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>>*>(context);
+    if (output.failed) { return; }
+    try { output.value.push_back(carrier_from_wire(*carrier)); }
+    catch (...) { output.failed = true; }
+}
+class TunerProxy final : public Tuner, public CarrierDiscovery {
 public:
     TunerProxy(const BackendRequest& request, bool file)
         : handle_(bridge().tuner_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE))
@@ -189,7 +210,7 @@ public:
 
     std::expected<void, TunerError> tune(const domain::Multiplex& mux) override
     {
-        CarrierWriter writer;
+        CarrierWireWriter writer;
         const auto written = mux.accept(writer);
         return result_of(bridge().tune(handle_, &written));
     }
@@ -198,6 +219,23 @@ public:
         Services output{};
         const auto status = bridge().services(handle_, &output, on_service);
         return services_of(std::move(output), status);
+    }
+    std::shared_ptr<const domain::Multiplex> actual_carrier() const override
+    {
+        CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>> output{};
+        const auto status = bridge().actual_carrier(handle_, &output, on_carrier);
+        if (status != QVN_TD_OK || output.failed || output.value.size() > 1) {
+            throw std::runtime_error("TSDuck actual carrier failed");
+        }
+        return output.value.empty() ? nullptr : std::move(output.value.front());
+    }
+
+    std::vector<std::shared_ptr<const domain::Multiplex>> discovered_carriers() const override
+    {
+        CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>> output{};
+        const auto status = bridge().discoveries(handle_, &output, on_carrier);
+        if (status != QVN_TD_OK || output.failed) { throw std::runtime_error("TSDuck carrier discovery failed"); }
+        return std::move(output.value);
     }
 private:
     qvn_td_tuner* handle_;
@@ -211,11 +249,15 @@ public:
     {
         CallbackOutput<std::vector<TunerDevice>> output{};
         const auto status = bridge().inventory(file_ ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE, &output,
-            [](void* context, qvn_td_text name, qvn_td_text detail, const qvn_td_text* systems, uint64_t count) noexcept {
+            [](void* context, qvn_td_text name, qvn_td_text detail, const qvn_td_text* systems, uint64_t count, int32_t vendor, int32_t product) noexcept {
                 auto& out = *static_cast<CallbackOutput<std::vector<TunerDevice>>*>(context);
                 if (out.failed) { return; }
                 try {
                     TunerDevice device{as_string(name), as_string(detail), {}};
+                    if (vendor >= 0 && vendor <= UINT16_MAX && product >= 0 && product <= UINT16_MAX) {
+                        device.vendor_id = static_cast<uint16_t>(vendor);
+                        device.product_id = static_cast<uint16_t>(product);
+                    }
                     for (uint64_t at = 0; at < count; ++at) { device.systems.push_back(as_string(systems[at])); }
                     out.value.push_back(std::move(device));
                 } catch (...) { out.failed = true; }
@@ -291,7 +333,7 @@ public:
     {
         stop();
         failed_ = false;
-        CarrierWriter writer;
+        CarrierWireWriter writer;
         const auto carrier = mux.accept(writer);
         return result_of(bridge().stream_start(handle_, &carrier));
     }
@@ -322,7 +364,7 @@ private:
     {
         auto& self = *static_cast<StreamProxy*>(context);
         self.deliver([&] { self.signal_.publish(self.tuner_, {signal->locked != 0,
-            measure_of(signal->strength), measure_of(signal->ratio)}); });
+            measure_of(signal->strength), measure_of(signal->ratio), measure_of(signal->quality)}); });
     }
 
     static void QVN_TD_CALL on_end(void* context) noexcept

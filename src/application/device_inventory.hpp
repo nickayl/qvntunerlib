@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,10 @@ struct TunerDevice {
     std::string detail;
     /// @brief The delivery systems it receives, as the standards name them.
     std::vector<std::string> systems;
+    /// @brief The USB vendor, when the driver exposes a valid identifier.
+    std::optional<std::uint16_t> vendor_id{};
+    /// @brief The USB product, when the driver exposes a valid identifier.
+    std::optional<std::uint16_t> product_id{};
 };
 
 /// @brief Lists the tuners of a machine.

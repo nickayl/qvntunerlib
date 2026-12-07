@@ -1,5 +1,5 @@
 # The adapter joins the build once its first source exists; its target is qvn::bda.
-if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bda_vendor_extensions.cpp)
+if(NOT WIN32 OR NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/bda_vendor_extensions.cpp)
     return()
 endif()
 
