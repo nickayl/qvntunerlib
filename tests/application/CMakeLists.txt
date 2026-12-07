@@ -12,5 +12,6 @@ qvn_add_tests(qvn_application_tests
         packet_fan_out_tests.cpp
         scan_job_tests.cpp
         scan_use_case_tests.cpp
+        slow_consumer_tests.cpp
         tuned_channel_streams_tests.cpp
     LIBS qvn::application)
