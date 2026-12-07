@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $Tsp,
     [Parameter(Mandatory)] [string] $Table,
     [Parameter(Mandatory)] [string] $Work,
+    [string] $ConsoleBreakProbe,
+    [string] $WrongBridge,
     [switch] $RunParent
 )
 $ErrorActionPreference = 'Stop'
@@ -36,7 +38,7 @@ if ($RunParent) {
     # Direct file redirection keeps logs available after this parent ends.
     $window = @{}
     if ($IsWindows) { $window.WindowStyle = 'Hidden' }
-    $child = Start-Process @window -FilePath $Executable -ArgumentList @('--child', $PID, '--emulate', ('"' + (Join-Path $Work 'fixture.ts') + '"'), '--listen', '0.0.0.0', '--discovery', '--data', ('"' + (Join-Path $Work 'logs') + '"')) -RedirectStandardOutput (Join-Path $Work 'ready.jsonl') -RedirectStandardError (Join-Path $Work 'host.log') -PassThru
+    $child = Start-Process @window -FilePath $Executable -ArgumentList @('--child', $PID, '--emulate', ('"' + (Join-Path $Work 'fixture.ts') + '"'), '--listen', '0.0.0.0', '--discovery', '--verbose', '--data', ('"' + (Join-Path $Work 'logs') + '"')) -RedirectStandardOutput (Join-Path $Work 'ready.jsonl') -RedirectStandardError (Join-Path $Work 'host.log') -PassThru
     Set-Content -LiteralPath (Join-Path $Work 'child.pid') $child.Id
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     while (-not (Test-Path -LiteralPath (Join-Path $Work 'parent-stop')) -and [DateTime]::UtcNow -lt $deadline -and -not $child.HasExited) {
@@ -92,4 +94,33 @@ try {
 } finally {
     if (-not $parent.HasExited) { $parent.Kill() }
     if ($child -and -not $child.HasExited) { $child.Kill() }
+}
+
+if ($ConsoleBreakProbe) {
+    & $ConsoleBreakProbe $Executable (Join-Path $Work 'fixture.ts') $Work
+    if ($LASTEXITCODE -ne 0) { throw 'CTRL_BREAK fixture failed' }
+    Write-Output 'Private-console CTRL_BREAK exits cleanly with exactly one ready line.'
+}
+if ($WrongBridge) {
+    $realExecutable = $Executable
+    $oldToken = $env:QVNTUNER_TOKEN
+    $isolated = Join-Path $Work 'isolated-host'
+    New-Item -ItemType Directory -Path $isolated | Out-Null
+    Copy-Item -LiteralPath $Executable -Destination $isolated
+    Get-ChildItem -LiteralPath (Split-Path $Executable) -Filter '*.dll' -File |
+        Where-Object Name -ne 'qvn_tsduck_bridge.dll' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $isolated }
+    $Executable = Join-Path $isolated (Split-Path $Executable -Leaf)
+    $env:QVNTUNER_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    try {
+        $bad = Start-Child @('--child', "$PID", '--emulate', (Join-Path $Work 'fixture.ts')) (Join-Path $Work 'missing-bridge.out') (Join-Path $Work 'missing-bridge.err')
+        Wait-Child $bad 1
+        if ((Get-Content -Raw (Join-Path $Work 'missing-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: unavailable, expected 1') { throw 'Missing bridge refusal did not identify its ABI' }
+        if ((Get-Item (Join-Path $Work 'missing-bridge.out')).Length -ne 0) { throw 'Missing bridge emitted ready' }
+        Copy-Item -LiteralPath $WrongBridge -Destination (Join-Path $isolated 'qvn_tsduck_bridge.dll')
+        $bad = Start-Child @('--child', "$PID", '--emulate', (Join-Path $Work 'fixture.ts')) (Join-Path $Work 'wrong-bridge.out') (Join-Path $Work 'wrong-bridge.err')
+        Wait-Child $bad 1
+        if ((Get-Content -Raw (Join-Path $Work 'wrong-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: found 99, expected 1') { throw 'Wrong bridge refusal did not identify both versions' }
+        if ((Get-Item (Join-Path $Work 'wrong-bridge.out')).Length -ne 0) { throw 'Wrong bridge emitted ready' }
+        Write-Output 'Independent missing and ABI-99 bridge fixtures exit 1 before readiness.'
+    } finally { $Executable = $realExecutable; $env:QVNTUNER_TOKEN = $oldToken }
 }

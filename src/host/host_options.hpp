@@ -32,6 +32,8 @@ struct HostOptions {
     std::uint16_t api_port = 5005;
     /// @brief The time each carrier is listened to for its guide before the device is served.
     std::chrono::seconds guide_listen{20};
+    /// @brief The longest wait for a tuner to lock or a scan to release it.
+    std::chrono::milliseconds lock_wait{8000};
     /// @brief Whether discovery requests on the network are answered.
     bool discovery = false;
     /// @brief The identifier clients keep the device by.
@@ -50,8 +52,11 @@ public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
         "usage: qvntuner [--child <parent-pid>] [--data <folder>] [--carrier <hertz>... | --emulate <file.ts>] [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
-        "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
-        "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n";
+        "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--lock-wait-ms <1-60000>] [--device-id <8 hex digits>] [--name <text>]\n"
+        "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n"
+        "       qvntuner --service --config <file>\n"
+        "       qvntuner --install-service --config <absolute file> [--data <absolute folder>] [--user]\n"
+        "       qvntuner --remove-service [--user]\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.

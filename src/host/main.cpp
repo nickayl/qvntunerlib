@@ -25,15 +25,17 @@
 #include "application/tuned_channel_streams.hpp"
 #include "delivery/hdhomerun_discovery_responder.hpp"
 #include "delivery/hdhomerun_frontend.hpp"
+#include "delivery/system_recording_lease_ids.hpp"
 #include "host/backend_catalogue.hpp"
 #include "host/host_lifecycles.hpp"
 #include "host/host_options.hpp"
+#include "host/service_management.hpp"
+#include "host/stop_deadline.hpp"
 
 namespace {
 
 using namespace qvn;
 
-constexpr std::chrono::seconds lock_wait{8};
 constexpr std::chrono::seconds busy_wait{4};
 constexpr std::uint32_t terrestrial_bandwidth_hertz = 8'000'000;
 constexpr std::size_t viewer_backlog_bytes = 8 * 1024 * 1024;
@@ -119,7 +121,7 @@ std::string token_from_environment(spdlog::logger& log)
     return token;
 }
 
-int serve(const host::HostOptions& settings, application::HostLifecycle& lifecycle)
+int serve(const host::HostOptions& settings, application::HostLifecycle& lifecycle, bool service = false)
 {
     const auto* options = &settings;
     const bool child = options->parent != 0;
@@ -142,6 +144,7 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const auto log = std::make_shared<spdlog::logger>("qvntuner", sinks.begin(), sinks.end());
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
+    spdlog::set_default_logger(log);
     const std::string token = token_from_environment(*log);
     if (child && token.empty()) {
         log->error("Child mode requires QVNTUNER_TOKEN.");
@@ -153,8 +156,15 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
         carriers.push_back(std::make_shared<domain::TerrestrialMultiplex>(frequency, terrestrial_bandwidth_hertz, std::nullopt));
     }
     host::BackendCatalogue catalogue;
-    host::BuiltInBackends().add_to(catalogue);
-    const auto made = catalogue.make(options->backend, application::BackendRequest{options->device, lock_wait});
+    const auto composed = host::BuiltInBackends().add_to(catalogue);
+    if (!composed) {
+        log->error("{}", composed.error());
+        return 1;
+    }
+    if (!*composed) {
+        log->info("This build holds no multiplex decoder.");
+    }
+    const auto made = catalogue.make(options->backend, application::BackendRequest{options->device, options->lock_wait});
     if (!made) {
         log->error("{}", made.error());
         return 2;
@@ -162,26 +172,26 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const application::TunerBackend& backend = **made;
 
     application::Lineup lineup;
-    if (!child || !options->emulate.empty()) {
+    if (!service && (!child || !options->emulate.empty())) {
         lineup.replace(scan(backend, carriers, *log, lifecycle));
     }
     if (lifecycle.stop_requested()) {
         return 0;
     }
     const std::size_t channels = lineup.services().size();
-    if (channels == 0 && (!child || !options->emulate.empty())) {
+    if (channels == 0 && !service && (!child || !options->emulate.empty())) {
         log->error("The scan found no channel: nothing to serve.");
         return 1;
     }
     log->info("The line-up holds {} channels.", channels);
 
-    application::MultiplexSharing sharing(backend.tuners());
+    application::MultiplexSharing sharing(backend.tuners(), options->lock_wait);
     application::GuideStore events(most_guide_events);
     application::SignalBoard signal(backend.tuners());
     const std::unique_ptr<application::ReceptionFactory> receptions = backend.reception(events, signal);
     const std::unique_ptr<application::DeviceInventory> inventory = backend.inventory();
     application::ReceptionFactory& reception = *receptions;
-    if (!child) {
+    if (!child && !service) {
         listen_for_guide(*options, lineup, carriers, reception, events, *log, lifecycle);
     }
     if (lifecycle.stop_requested()) {
@@ -191,15 +201,16 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const application::ChannelNumbering numbering;
     const application::ScanUseCase rescan(numbering, [] { std::this_thread::sleep_for(busy_wait); });
     application::ScanJob scans(rescan, sharing, lineup, carriers, [&backend](std::size_t tuner) { return backend.tuner(tuner); });
-    delivery::NativeApiFrontend api(guide, lineup, scans, token, signal, *inventory, log);
+    delivery::SystemRecordingLeaseIds ids;
+    application::TunedChannelStreams streams(lineup, sharing, reception, ids, viewer_backlog_bytes);
+    delivery::NativeApiFrontend api(guide, lineup, scans, streams, token, signal, *inventory, log);
     const auto api_port = api.start(options->listen, options->api_port);
     if (!api_port) {
         log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;
     }
-    application::TunedChannelStreams streams(lineup, sharing, reception, viewer_backlog_bytes);
     delivery::HdHomeRunFrontend frontend(
-        delivery::DeviceIdentity{std::format("{:08X}", options->device_id), options->name, "", backend.tuners()}, lineup, streams, log);
+        delivery::DeviceIdentity{std::format("{:08X}", options->device_id), options->name, "", backend.tuners()}, lineup, streams, streams, log);
     const auto port = frontend.start(options->listen, options->port);
     if (!port) {
         log->error("The device could not be served: {}.", delivery::code_of(port.error()));
@@ -212,6 +223,11 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     }
 
     lifecycle.ready(application::ReadyNotice{delivery::NativeApiFrontend::version, *port, *api_port});
+    if (service && !lifecycle.stop_requested()) {
+        if (const auto started = scans.start(); !started) {
+            log->warn("The service could not start its initial scan.");
+        }
+    }
     while (!lifecycle.stop_requested()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
@@ -224,7 +240,56 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
 int main(int argc, char* argv[])
 {
     const std::vector<std::string_view> arguments(argv + (argc > 0 ? 1 : 0), argv + argc);
-    const auto options = host::HostOptionsReader().read_with_file(arguments);
+    const auto command = host::ServiceCommandReader().read(arguments);
+    if (!command) {
+        std::cerr << command.error() << '\n';
+        return 2;
+    }
+    const host::PlatformService platform_service;
+    if (command->action == host::ServiceAction::remove) {
+        const auto removed = platform_service.remove(command->user);
+        if (!removed) {
+            std::cerr << removed.error() << '\n';
+            return 2;
+        }
+        return 0;
+    }
+    if (command->action == host::ServiceAction::install) {
+        const auto filename = command->configuration.string();
+        const std::vector<std::string_view> config_arguments{"--config", filename};
+        const auto configured = host::HostOptionsReader().read_with_file(config_arguments);
+        if (!configured || configured->parent != 0) {
+            std::cerr << (configured ? "service configuration must not name a child parent" : configured.error()) << '\n';
+            return 2;
+        }
+        if (!command->data.empty() && std::filesystem::path(configured->data).lexically_normal() != command->data.lexically_normal()) {
+            std::cerr << "--data must match data= in the service configuration\n";
+            return 2;
+        }
+#if defined(__linux__)
+        if (!command->user && std::filesystem::path(configured->data).lexically_normal() != "/var/lib/qvntuner") {
+            std::cerr << "systemd system service requires data=/var/lib/qvntuner; use --user for other folders\n";
+            return 2;
+        }
+#endif
+        const auto executable = platform_service.executable_path();
+        if (!executable) {
+            std::cerr << executable.error() << '\n';
+            return 2;
+        }
+        const auto definition = host::ServiceDefinition::make(*executable, command->configuration);
+        if (!definition) {
+            std::cerr << definition.error() << '\n';
+            return 2;
+        }
+        const auto installed = platform_service.install(*definition, command->user);
+        if (!installed) {
+            std::cerr << installed.error() << '\n';
+            return 2;
+        }
+        return 0;
+    }
+    const auto options = host::HostOptionsReader().read_with_file(command->host_arguments);
     if (!options) {
         std::cerr << options.error() << '\n' << host::HostOptionsReader::usage;
         return 2;
@@ -234,6 +299,20 @@ int main(int argc, char* argv[])
 #ifdef SIGBREAK
     std::signal(SIGBREAK, ask_to_stop);
 #endif
+    if (command->action == host::ServiceAction::run) {
+        if (options->parent != 0) {
+            std::cerr << "--service and --child are mutually exclusive\n";
+            return 2;
+        }
+        const auto outcome = platform_service.run(stop_asked, [&options](application::HostLifecycle& lifecycle) {
+            return serve(*options, lifecycle, true);
+        });
+        if (!outcome) {
+            std::cerr << outcome.error() << '\n';
+            return 2;
+        }
+        return *outcome;
+    }
     if (options->parent == 0) {
         host::ConsoleLifecycle lifecycle(stop_asked);
         return serve(*options, lifecycle);
@@ -244,18 +323,7 @@ int main(int argc, char* argv[])
         return 3;
     }
     // A stuck driver must not leave an orphan process.
-    const std::jthread watchdog([&child](std::stop_token stop) {
-        while (!stop.stop_requested() && !(**child).parent_gone()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4500);
-        while (!stop.stop_requested()) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                std::_Exit(3);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        }
-    });
+    const host::StopDeadline watchdog([&child] { return (**child).parent_gone(); }, [] { std::_Exit(3); });
     const int outcome = serve(*options, **child);
     return (**child).parent_gone() ? 3 : outcome;
 }

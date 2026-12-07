@@ -47,7 +47,8 @@ class BuiltInBackends final {
 public:
     /// @brief Adds the backends.
     /// @param catalogue The catalogue to fill.
-    void add_to(BackendCatalogue& catalogue) const;
+    /// @return Whether a decoder is available, or why composition failed.
+    [[nodiscard]] std::expected<bool, std::string> add_to(BackendCatalogue& catalogue) const;
 };
 
 } // namespace qvn::host

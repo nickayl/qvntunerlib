@@ -216,3 +216,13 @@ TEST_CASE("A child cannot expose its ports or turn on discovery", "[host][option
     }
     CHECK(read({"--child", "1234", "--port", "0", "--api-port", "0"}).has_value());
 }
+
+TEST_CASE("The lock and scan-release wait has an explicit finite bound", "[host][options]")
+{
+    CHECK(read({"--carrier", "546000000"})->lock_wait == std::chrono::milliseconds(8000));
+    CHECK(read({"--carrier", "546000000", "--lock-wait-ms", "1"})->lock_wait == std::chrono::milliseconds(1));
+    CHECK(read({"--carrier", "546000000", "--lock-wait-ms", "60000"})->lock_wait == std::chrono::milliseconds(60000));
+    for (const std::string_view malformed : {"0", "60001", "-1", "100x", "4294967296"}) {
+        CHECK_THAT(read({"--carrier", "546000000", "--lock-wait-ms", malformed}).error(), ContainsSubstring("--lock-wait-ms"));
+    }
+}

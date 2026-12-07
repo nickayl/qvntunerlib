@@ -47,9 +47,9 @@ template <typename Number>
     return false;
 }
 
-constexpr std::array<std::string_view, 12> value_options{
+constexpr std::array<std::string_view, 13> value_options{
     "--carrier", "--emulate", "--backend", "--device", "--listen", "--port", "--api-port", "--guide-seconds",
-    "--device-id", "--name", "--child", "--data"};
+    "--device-id", "--name", "--child", "--data", "--lock-wait-ms"};
 constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discovery", "--verbose", "--no-verbose"};
 
 [[nodiscard]] bool known_option(std::string_view value)
@@ -140,6 +140,12 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
                 return std::unexpected(refused);
             }
             options.guide_listen = std::chrono::seconds(*seconds);
+        } else if (option == "--lock-wait-ms") {
+            const auto milliseconds = whole<std::uint32_t>(value);
+            if (!milliseconds || *milliseconds == 0 || *milliseconds > 60000) {
+                return std::unexpected(refused);
+            }
+            options.lock_wait = std::chrono::milliseconds(*milliseconds);
         } else if (option == "--device-id") {
             const auto id = whole<std::uint32_t>(value, 16);
             // All ones is the wildcard a client asks every device by.

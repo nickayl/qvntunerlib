@@ -18,7 +18,9 @@ public:
     /// @param stop The flag, which outlives this lifecycle.
     explicit ConsoleLifecycle(const std::atomic_bool& stop) noexcept : stop_(stop) {}
 
+    /// @inheritdoc
     void ready(const application::ReadyNotice&) override;
+    /// @inheritdoc
     [[nodiscard]] bool stop_requested() const override;
 
 private:
@@ -37,19 +39,21 @@ public:
         std::uint32_t parent, const std::atomic_bool& stop, std::ostream& output);
 
     ~ChildLifecycle() override;
+    /// @inheritdoc
     void ready(const application::ReadyNotice& notice) override;
+    /// @inheritdoc
     [[nodiscard]] bool stop_requested() const override;
     /// @brief Determines whether the watched parent has ended.
     /// @return True if the original parent is no longer running.
     [[nodiscard]] bool parent_gone() const;
 
 private:
-    ChildLifecycle(std::uint32_t parent, const std::atomic_bool& stop, std::ostream& output, void* handle) noexcept;
+    class ParentWatch;
+    ChildLifecycle(std::unique_ptr<ParentWatch> parent, const std::atomic_bool& stop, std::ostream& output) noexcept;
 
-    [[maybe_unused]] std::uint32_t parent_;
+    std::unique_ptr<ParentWatch> parent_;
     const std::atomic_bool& stop_;
     std::ostream& output_;
-    [[maybe_unused]] void* handle_;
     bool announced_ = false;
 };
 

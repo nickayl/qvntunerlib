@@ -25,3 +25,11 @@ discovery=false
 - stdout carries exactly one line after both frontends bind: `{"ready":true,"api":1,"devicePort":<n>,"apiPort":<m>}`. Logs go to stderr; `--data` also keeps a 5 MiB log with up to three rotated files.
 - SIGINT, SIGTERM and Windows CTRL_BREAK request orderly shutdown. Parent loss requests shutdown and bounds termination to five seconds.
 - Exit codes: 0 stop requested; 1 reception or binding failure; 2 invalid configuration or backend; 3 parent gone.
+
+## Service mode
+
+- `qvntuner --install-service --config <absolute file> [--data <absolute folder>] [--user]` registers startup without starting the service; `--remove-service [--user]` stops and unregisters it, preserving configuration and data. The optional `--data` must match the configured `data=`. Use `--user` only for systemd.
+- Windows: SCM registration requires administrator elevation; identity `NT AUTHORITY\LocalService`. The service account must be able to read its configuration and write its data directory. Credentials belong in the service environment.
+- Linux: system registration requires root, uses `DynamicUser=yes`, `SupplementaryGroups=video`, `StateDirectory=qvntuner` and expects `data=/var/lib/qvntuner`. Use `--user` for other data directories. Credentials belong in the optional `<config>.env` environment file. The service is restricted to the DVB device group and required address families.
+- macOS: service registration is unsupported; use console or child mode.
+- `--service --config <file>` is the manager's invocation. Frontends bind and report ready before the startup scan; the scan uses the native scan job. Manager stop requests allow orderly shutdown, bounded to five seconds.
