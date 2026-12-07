@@ -1,5 +1,7 @@
 add_library(qvn_application STATIC
+    carrier_grammar.cpp
     channel_numbering.cpp
+    european_band_plan.cpp
     guide_assembler.cpp
     guide_store.cpp
     lineup.cpp
