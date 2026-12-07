@@ -13,12 +13,13 @@ using namespace qvn::application;
 using qvn::domain::Frequency;
 using qvn::domain::Lcn;
 using qvn::domain::ServiceId;
+using qvn::domain::TerrestrialMultiplex;
 
 namespace {
 
 MultiplexKey key(std::uint64_t hertz)
 {
-    return MultiplexKey{Frequency::from_hertz(hertz).value(), std::nullopt};
+    return MultiplexKeyReader().read(TerrestrialMultiplex(Frequency::from_hertz(hertz).value(), 8'000'000u, std::nullopt));
 }
 
 ScannedService service(std::uint16_t stream, std::uint16_t id, int lcn)
@@ -194,5 +195,25 @@ TEST_CASE("Each service of a scan names the multiplex it was read from", "[appli
     for (const auto& received : report.services) {
         const std::uint64_t expected = received.numbered.service.transport_stream == 10 ? 498'000'000u : 546'000'000u;
         CHECK(received.multiplex == key(expected));
+    }
+}
+
+TEST_CASE("The numbered occurrence retains its own carrier even if another frequency carries that identity", "[application][scan]")
+{
+    Rig rig;
+    auto first = service(10, 2, 20);
+    first.name = "First frequency";
+    auto second = service(10, 2, 2);
+    second.name = "Second frequency";
+    rig.tuner.on(498000000, {std::vector{first}});
+    rig.tuner.on(546000000, {std::vector{second}});
+    const Carriers carriers{498000000, 546000000};
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), {});
+    REQUIRE_FALSE(report.services.empty());
+    for (const auto& found : report.services) {
+        const auto expected = found.numbered.service.name == "First frequency" ? key(498000000) : key(546000000);
+        CHECK(found.multiplex == expected);
+        REQUIRE(found.numbered.service.carrier);
+        CHECK(*found.numbered.service.carrier == expected);
     }
 }

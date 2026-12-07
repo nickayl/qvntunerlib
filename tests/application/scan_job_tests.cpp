@@ -22,7 +22,7 @@ namespace {
 
 MultiplexKey key(std::uint64_t hertz)
 {
-    return MultiplexKey{Frequency::from_hertz(hertz).value(), std::nullopt};
+    return MultiplexKeyReader().read(TerrestrialMultiplex(Frequency::from_hertz(hertz).value(), 8'000'000u, std::nullopt));
 }
 
 std::vector<std::shared_ptr<const qvn::domain::Multiplex>> two_carriers()
@@ -80,13 +80,29 @@ private:
     std::uint64_t hertz_ = 0;
 };
 
+class RecordingPersistence final : public LineupPersistence {
+public:
+    std::vector<Channel> load() override { return {}; }
+    void save(std::span<const Channel> channels) override
+    {
+        ++saves;
+        if (fail) { throw std::runtime_error("storage refused"); }
+        kept.assign(channels.begin(), channels.end());
+    }
+
+    int saves = 0;
+    bool fail = false;
+    std::vector<Channel> kept;
+};
+
 struct Fixture {
     Script script;
     ChannelNumbering numbering;
     ScanUseCase use_case{numbering, [] {}};
     MultiplexSharing sharing{1, std::chrono::milliseconds(200)};
     Lineup lineup;
-    ScanJob job{use_case, sharing, lineup, two_carriers(),
+    RecordingPersistence persistence;
+    ScanJob job{use_case, sharing, lineup, persistence, two_carriers(),
         [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }};
 
     // Waits for the running scan, which a case bounds by its own timeout.
@@ -120,6 +136,8 @@ TEST_CASE("A scan that completes replaces the line-up and gives the tuner back c
     CHECK(status.total == 2);
     CHECK(status.services == 2);
     CHECK(fixture.lineup.services().size() == 2);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.persistence.kept.size() == 2);
     CHECK(fixture.script.alive == 0);
     CHECK(fixture.sharing.lease<ViewerClaim>(key(498'000'000)).has_value());
 }
@@ -206,7 +224,7 @@ TEST_CASE("Destroying the job during a scan stops it after its carrier", "[appli
     Fixture fixture;
     Script& script = fixture.script;
     fixture.hold();
-    auto job = std::make_unique<ScanJob>(fixture.use_case, fixture.sharing, fixture.lineup, two_carriers(),
+    auto job = std::make_unique<ScanJob>(fixture.use_case, fixture.sharing, fixture.lineup, fixture.persistence, two_carriers(),
         [&script](std::size_t) { return std::make_unique<ScriptedTuner>(script); });
     REQUIRE(job->start().has_value());
     script.tuning.acquire();
@@ -241,4 +259,26 @@ TEST_CASE("A recording revoking the final service read interrupts rather than pu
     REQUIRE(recording);
     CHECK(fixture.ended().outcome == ScanOutcome::interrupted);
     CHECK(fixture.lineup.services().size() == old_count);
+    CHECK(fixture.persistence.saves == 1);
+}
+
+TEST_CASE("Storage failure does not invalidate a successful scan, and interruptions never save", "[application][scan][job]")
+{
+    Fixture fixture;
+    fixture.persistence.fail = true;
+    REQUIRE(fixture.job.start().has_value());
+    CHECK(fixture.ended().outcome == ScanOutcome::completed);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.lineup.services().size() == 2);
+    fixture.script.refusal = TunerError::gone;
+    REQUIRE(fixture.job.start().has_value());
+    CHECK(fixture.ended().outcome == ScanOutcome::interrupted);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.lineup.services().size() == 2);
+    fixture.script.refusal.reset();
+    fixture.script.silent = true;
+    REQUIRE(fixture.job.start().has_value());
+    CHECK(fixture.ended().outcome == ScanOutcome::nothing_found);
+    CHECK(fixture.persistence.saves == 1);
+    CHECK(fixture.lineup.services().size() == 2);
 }

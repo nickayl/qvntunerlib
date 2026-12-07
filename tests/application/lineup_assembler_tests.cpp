@@ -20,7 +20,7 @@ std::shared_ptr<const qvn::domain::Multiplex> carrier(std::uint64_t hertz)
 ReceivedService received(std::uint32_t number, std::uint64_t hertz)
 {
     return ReceivedService{NumberedService{ScannedService{1, 1, ServiceId(static_cast<std::uint16_t>(number)), std::nullopt, "n"}, number},
-        MultiplexKey{Frequency::from_hertz(hertz).value(), std::nullopt}};
+        MultiplexKeyReader().read(TerrestrialMultiplex(Frequency::from_hertz(hertz).value(), 8'000'000u, std::nullopt))};
 }
 
 } // namespace

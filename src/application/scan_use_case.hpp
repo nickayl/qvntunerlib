@@ -31,7 +31,7 @@ struct ScanProgress {
 struct ReceivedService {
     /// @brief The service and its number.
     NumberedService numbered;
-    /// @brief The multiplex the service was read from, the first when several carry it.
+    /// @brief The exact multiplex of the occurrence that survived numbering.
     MultiplexKey multiplex;
 };
 

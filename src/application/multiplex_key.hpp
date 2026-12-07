@@ -38,12 +38,12 @@ struct MultiplexKey {
     /// @brief Cable or satellite symbol rate (zero for other deliveries).
     std::uint32_t symbol_rate;
 
-    /// @brief Initializes an exact identity; the two-argument form denotes terrestrial reception.
+    /// @brief Initializes an exact identity from all tuning parameters.
     constexpr MultiplexKey(domain::Frequency carrier, std::optional<domain::Plp> pipe,
-        std::optional<domain::Polarisation> pol = {}, MultiplexDelivery kind = MultiplexDelivery::dvb_t,
-        std::uint32_t bandwidth = 8'000'000, std::uint32_t symbols = 0) noexcept
+        std::optional<domain::Polarisation> pol, MultiplexDelivery kind,
+        std::uint32_t bandwidth, std::uint32_t symbols) noexcept
         : frequency(carrier), plp(pipe), polarisation(pol),
-          delivery(pipe && kind == MultiplexDelivery::dvb_t ? MultiplexDelivery::dvb_t2 : kind),
+          delivery(kind),
           bandwidth_hertz(bandwidth), symbol_rate(symbols) {}
 
     /// @brief Compares the complete tuning parameters, including generation and polarisation.
@@ -70,7 +70,7 @@ private:
     {
         return {multiplex.frequency(), multiplex.plp(), std::nullopt,
             multiplex.generation() == domain::TerrestrialGeneration::second ? MultiplexDelivery::dvb_t2 : MultiplexDelivery::dvb_t,
-            multiplex.bandwidth_hertz()};
+            multiplex.bandwidth_hertz(), 0};
     }
 
     MultiplexKey visit(const domain::CableMultiplex& multiplex) override
@@ -86,7 +86,7 @@ private:
 
     MultiplexKey visit(const domain::AtscMultiplex& multiplex) override
     {
-        return {multiplex.frequency(), std::nullopt, std::nullopt, MultiplexDelivery::atsc, 0};
+        return {multiplex.frequency(), std::nullopt, std::nullopt, MultiplexDelivery::atsc, 0, 0};
     }
 };
 

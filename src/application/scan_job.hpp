@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "application/lineup.hpp"
+#include "application/lineup_persistence.hpp"
 #include "application/multiplex_sharing.hpp"
 #include "application/scan_control.hpp"
 #include "application/scan_use_case.hpp"
@@ -23,9 +24,10 @@ public:
     /// @param scan The scan; it outlives this object.
     /// @param sharing The tuners; a scan reserves one nobody holds. It outlives this object.
     /// @param lineup The line-up replaced by a scan that completes with at least one service; it outlives this object.
+    /// @param persistence The snapshot storage; it outlives this job.
     /// @param carriers The carriers asked.
     /// @param tuners Makes the tuner of an index.
-    ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup,
+    ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
         std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners);
 
     /// @brief Stops a running scan after the carrier it is on and waits for it.
@@ -45,6 +47,7 @@ private:
     const ScanUseCase& scan_;
     MultiplexSharing& sharing_;
     Lineup& lineup_;
+    LineupPersistence& persistence_;
     std::vector<std::shared_ptr<const domain::Multiplex>> carriers_;
     TunerFactory tuners_;
     mutable std::mutex mutex_;

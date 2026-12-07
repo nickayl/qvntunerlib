@@ -6,9 +6,9 @@
 
 namespace qvn::application {
 
-ScanJob::ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup,
+ScanJob::ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
     std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners)
-    : scan_(scan), sharing_(sharing), lineup_(lineup), carriers_(std::move(carriers)), tuners_(std::move(tuners))
+    : scan_(scan), sharing_(sharing), lineup_(lineup), persistence_(persistence), carriers_(std::move(carriers)), tuners_(std::move(tuners))
 {
 }
 
@@ -65,6 +65,7 @@ void ScanJob::run(std::stop_token stop, Lease<ScanClaim> lease)
         auto channels = LineupAssembler().assemble(report, carriers_);
         outcome = channels.empty() ? ScanOutcome::nothing_found : ScanOutcome::completed;
         if (!channels.empty()) {
+            try { persistence_.save(channels); } catch (...) {}
             lineup_.replace(std::move(channels));
         }
     }
