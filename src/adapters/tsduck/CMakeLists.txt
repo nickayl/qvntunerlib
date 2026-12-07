@@ -1,10 +1,16 @@
+# TSDuck's Windows libraries carry MSVC's C++ ABI: another compiler builds against them and cannot link.
+if(WIN32 AND NOT MSVC)
+    message(STATUS "TSDuck on Windows links only with MSVC: the TSDuck adapter is left out of this build.")
+    return()
+endif()
+
 find_package(TSDuck 3.45)
 if(NOT TSDuck_FOUND)
     message(STATUS "TSDuck not found: the TSDuck tuner adapter is left out of this build.")
     return()
 endif()
 
-add_library(qvn_tsduck STATIC ts_file_reception.cpp ts_file_tuner.cpp tsduck_device_inventory.cpp tsduck_event_reader.cpp tsduck_multiplex_stream.cpp tsduck_reception.cpp tsduck_service_filter.cpp tsduck_session.cpp tsduck_tuner.cpp)
+add_library(qvn_tsduck STATIC ts_file_reception.cpp ts_file_tuner.cpp tsduck_backend.cpp tsduck_device_inventory.cpp tsduck_event_reader.cpp tsduck_multiplex_stream.cpp tsduck_reception.cpp tsduck_service_filter.cpp tsduck_session.cpp tsduck_tuner.cpp)
 add_library(qvn::tsduck ALIAS qvn_tsduck)
 target_include_directories(qvn_tsduck PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(qvn_tsduck PUBLIC qvn::application PRIVATE TSDuck::tsduck)

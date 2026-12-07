@@ -48,6 +48,7 @@ template <typename Number>
 std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const std::string_view> arguments) const
 {
     HostOptions options;
+    bool named_backend = false;
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const std::string_view option = arguments[at];
         if (option == "--discovery") {
@@ -58,7 +59,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
             options.verbose = true;
             continue;
         }
-        if (option != "--carrier" && option != "--emulate" && option != "--device" && option != "--listen" && option != "--port" && option != "--api-port" && option != "--guide-seconds"
+        if (option != "--carrier" && option != "--emulate" && option != "--backend" && option != "--device" && option != "--listen" && option != "--port" && option != "--api-port" && option != "--guide-seconds"
             && option != "--device-id"
             && option != "--name") {
             return std::unexpected("unknown option: " + std::string(option));
@@ -83,6 +84,13 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
                 return std::unexpected(refused);
             }
             options.emulate = value;
+        } else if (option == "--backend") {
+            const bool word = std::ranges::all_of(value, [](char each) { return each >= 'a' && each <= 'z'; });
+            if (value.empty() || value.size() > longest_name || !word) {
+                return std::unexpected(refused);
+            }
+            options.backend = value;
+            named_backend = true;
         } else if (option == "--device") {
             if (value.empty()) {
                 return std::unexpected(refused);
@@ -133,7 +141,12 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
     if (options.emulate.empty() && options.carriers.empty()) {
         return std::unexpected("no carrier to scan");
     }
+    if (!options.emulate.empty() && named_backend) {
+        return std::unexpected("--emulate chooses the backend itself");
+    }
     if (!options.emulate.empty()) {
+        options.backend = "recording";
+        options.device = options.emulate;
         // The recording is one multiplex: a nominal carrier names it.
         options.carriers.push_back(*domain::Frequency::from_hertz(emulated_carrier_hertz));
     }

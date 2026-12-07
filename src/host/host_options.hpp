@@ -16,7 +16,9 @@ namespace qvn::host {
 struct HostOptions {
     /// @brief A recording that stands for the tuner; empty to use a real one.
     std::string emulate;
-    /// @brief The tuner as TSDuck names it.
+    /// @brief The way of receiving, by the name the catalogue holds it under.
+    std::string backend = "tsduck";
+    /// @brief The tuner or the address the backend receives from, in its own terms.
     std::string device = ":0";
     /// @brief The IPv4 address the device is served on.
     std::string listen = "127.0.0.1";
@@ -43,7 +45,7 @@ class HostOptionsReader final {
 public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
-        "usage: qvntuner (--carrier <hertz>... | --emulate <file.ts>) [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
+        "usage: qvntuner (--carrier <hertz>... | --emulate <file.ts>) [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
         "                [--discovery] [--verbose]\n";
 

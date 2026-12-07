@@ -24,7 +24,7 @@ cmake --build --preset msvc
 ctest --preset msvc
 ```
 
-Linux and macOS use the same tree through the `gcc` and `clang` presets. `asan` and `tsan` are there too.
+GCC is the compiler everything is written for, at C++26: the `gcc` preset builds with it on Linux, on macOS and under MSYS2 on Windows, and `gcc-asan` and `gcc-tsan` add the sanitizers. The one thing GCC can't build on Windows is the TSDuck tuner, because TSDuck's Windows libraries only link with Visual Studio. That's what the `msvc` preset is still for.
 
 ## What has been verified
 

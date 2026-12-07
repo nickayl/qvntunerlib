@@ -129,8 +129,8 @@ private:
 
 class TsduckSession::State final {
 public:
-    State(std::string device, std::chrono::milliseconds lock_wait)
-        : device(std::move(device)), lock_wait(lock_wait), duck(&report), tuner(duck)
+    State(std::string named, std::chrono::milliseconds wait)
+        : device(std::move(named)), lock_wait(wait), duck(&report), tuner(duck)
     {
         // European networks send channel numbers without naming their private specifier.
         duck.setDefaultPDS(ts::PDS_EACEM);

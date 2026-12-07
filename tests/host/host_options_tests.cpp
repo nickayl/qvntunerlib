@@ -120,3 +120,19 @@ TEST_CASE("A recording takes the place of the carriers, and the two together are
     CHECK_THAT(read({"--emulate", ""}).error(), ContainsSubstring("--emulate"));
     CHECK(refusal_of(read({"--emulate"})) == "missing value of --emulate");
 }
+TEST_CASE("A backend is asked by a lower-case word, and a recording chooses its own", "[host][options]")
+{
+    CHECK(read({"--carrier", "546000000"})->backend == "tsduck");
+    CHECK(read({"--carrier", "546000000", "--backend", "satip", "--device", "10.0.0.7"})->backend == "satip");
+
+    const auto recording = read({"--emulate", "mux.ts"});
+    REQUIRE(recording.has_value());
+    CHECK(recording->backend == "recording");
+    CHECK(recording->device == "mux.ts");
+
+    CHECK(refusal_of(read({"--emulate", "mux.ts", "--backend", "tsduck"})) == "--emulate chooses the backend itself");
+    for (const char* name : {"", "SatIp", "sat-ip", "sat ip", "../x", "satip2"}) {
+        INFO(name);
+        CHECK_THAT(read({"--carrier", "546000000", "--backend", name}).error(), ContainsSubstring("--backend"));
+    }
+}

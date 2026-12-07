@@ -6,7 +6,7 @@ find_package(TSDuck 3.45 REQUIRED)
 find_package(Catch2 3.16 CONFIG REQUIRED)
 
 add_executable(qvn_tsduck_tests
-    ../unit/no_dialogs.cpp
+    ../support/no_dialogs.cpp
     event_reader_tests.cpp
     service_filter_tests.cpp
     ts_file_tests.cpp)
