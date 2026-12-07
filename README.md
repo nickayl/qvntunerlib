@@ -2,9 +2,17 @@
 
 Access to TV tuners on Windows, Linux and macOS, developed by [Quven](https://quven.tv).
 
-`qvntuner` is going to be a C++23 process that drives whatever tuners a machine has and hands their channels to a media server, so nobody has to install a separate TV program first. It isn't a program yet. What the tree does today: it scans a real DVB tuner through TSDuck and numbers the channels the way the networks ask, shares a tuner between viewers and recordings, writes the on-air guide as XMLTV, and answers the first questions an HDHomeRun client asks. The stream itself, the service around it and Linux are still to come.
+`qvntuner` is a C++23 process that drives the TV tuners in a machine and hands their channels to a media server, so you don't need to install a second TV program just to watch what your antenna picks up.
 
-If you've got a DVB-T stick on Windows, `qvn_tuner_probe :0 546000000` prints the channels of that carrier.
+It's early. On Windows, with a DVB-T tuner and TSDuck installed, it scans the carriers you name, answers as an HDHomeRun device, collects the guide from the air whenever the tuner is open and serves that guide as XMLTV, so a media server running on the same machine can get both the channels and their programme listings from this one process. It doesn't run as a system service yet. And it can't drive a tuner on Linux or macOS.
+
+```
+qvntuner --carrier 546000000
+```
+
+The channels are then on `127.0.0.1:5004` and the guide is at `http://127.0.0.1:5005/api/v1/guide.xml`. Add the first to your media server as an HDHomeRun tuner and the second as its XMLTV guide.
+
+Want another computer to reach it? Start it with `--listen 0.0.0.0`, and add `--discovery` if the other side should find it by itself. Only do that on a network you trust, though. There's no password, so anyone who can reach those ports can watch your antenna.
 
 ## Build
 
@@ -16,7 +24,7 @@ cmake --build --preset msvc
 ctest --preset msvc
 ```
 
-Linux and macOS use the same tree through the `gcc` and `clang` presets; `asan` and `tsan` are there for the sanitizers.
+Linux and macOS use the same tree through the `gcc` and `clang` presets. `asan` and `tsan` are there too.
 
 ## What has been verified
 
@@ -25,4 +33,4 @@ Linux and macOS use the same tree through the `gcc` and `clang` presets; `asan` 
 
 ## Licence
 
-Apache License 2.0. See `LICENSE` and `NOTICE`.
+Apache License 2.0. See `LICENSE` and `NOTICE`. What else goes into a build is listed in `THIRD_PARTY.md`.
