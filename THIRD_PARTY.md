@@ -6,7 +6,7 @@ The artifact manifest lists the delivered files and SHA-256 checksums. Required 
 |---|---|---|
 | [TSDuck](https://tsduck.io) 3.45 | BSD-2-Clause | tuner access, programme tables, service filter |
 | [libhdhomerun](https://download.silicondust.com/hdhomerun/libhdhomerun_20261204.tgz) 20261204 | LGPL-2.1-or-later | network tuner reception |
-| [LIVE555](https://download.live555.com/live.2026.11.27.tar.gz) 2026.11.27 | LGPL-3.0-or-later | SAT>IP RTSP/RTP/RTCP reception |
+| [LIVE555](third-party/live555/VERSION.json) | LGPL-3.0-or-later | SAT>IP RTSP/RTP/RTCP reception |
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) 0.70.0 | MIT | HTTP frontends |
 | [spdlog](https://github.com/gabime/spdlog) 1.17 and [fmt](https://github.com/fmtlib/fmt) 12.2 | MIT | logging |
 | [JSON for Modern C++](https://github.com/nlohmann/json) 3.12 | MIT | versioned line-up storage and tests |

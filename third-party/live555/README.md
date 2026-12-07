@@ -1,7 +1,7 @@
-# LIVE555 2026.11.27
+# LIVE555 corresponding source
 
-- Archive: live.2026.11.27.tar.gz (unmodified upstream source).
-- Source: https://download.live555.com/live.2026.11.27.tar.gz
-- SHA-256: b10f5f5ae768c2fa9c175d7ad31b2e17dcbde9598ef368f012921f55ad69c336
-- Licence: LGPL-3.0-or-later; COPYING and COPYING.LESSER accompany the archive.
-- The vcpkg port validates its pinned SHA-512 against this archive.
+- Version, archive and checksum metadata: [VERSION.json](VERSION.json).
+- Verified download: [University of Hamburg source mirror](https://src.rrz.uni-hamburg.de/files/src/live555/live.2026.11.27.tar.gz).
+- Official source: [LIVE555 download](https://download.live555.com/live.2026.11.27.tar.gz).
+- Licence: LGPL-3.0-or-later; COPYING and COPYING.LESSER accompany the unmodified archive.
+- Local cache seeded only when the SAT>IP vcpkg feature is enabled.

@@ -12,10 +12,10 @@ permissions:
 jobs:
   linux-arm64:
     runs-on: ubuntu-24.04-arm
-    container: gcc:16-trixie
+    container: gcc:16-trixie@sha256:05005d4d1cb504925eb8241930b9fb8c8ade4b09d031b14943781391d6086cde
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Dependencies
@@ -32,8 +32,8 @@ jobs:
       - name: Package Linux arm64 RID
         shell: pwsh
         run: |
-          ./cmake/PackageNative.ps1 -Rid linux-arm64 -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -LicenseDirectory @('build/ci-gcc/vcpkg_installed/arm64-linux/share/sentry-native','build/ci-gcc/vcpkg_installed/arm64-linux/share/spdlog','build/ci-gcc/vcpkg_installed/arm64-linux/share/fmt','build/ci-gcc/vcpkg_installed/arm64-linux/share/nlohmann-json')
-      - uses: actions/upload-artifact@v7.0.2
+          ./cmake/ci/package-linux.ps1 -Rid linux-arm64 -Build build/ci-gcc -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -MinimumGlibc 2.41 -ContainerDigest sha256:05005d4d1cb504925eb8241930b9fb8c8ade4b09d031b14943781391d6086cde
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qvntuner-linux-arm64
           path: artifacts/qvntuner/linux-arm64
@@ -52,7 +52,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Dependencies
@@ -60,7 +60,10 @@ jobs:
         run: |
           set -euo pipefail
           brew install gcc cmake ninja tsduck pkg-config autoconf automake libtool
-          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          baseline=$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+          git -C "$RUNNER_TEMP/vcpkg" checkout --detach "$baseline"
+          test "$(git -C "$RUNNER_TEMP/vcpkg" rev-parse HEAD)" = "$baseline"
           "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           printf 'VCPKG_ROOT=%s\nTSDUCK=%s\n' "$RUNNER_TEMP/vcpkg" "$(brew --prefix tsduck)" >> "$GITHUB_ENV"
       - name: GCC host and tests
@@ -82,7 +85,7 @@ jobs:
         run: |
           $share = "build/ci-gcc/vcpkg_installed/$env:QVN_TRIPLET/share"
           ./cmake/PackageNative.ps1 -Rid $env:QVN_RID -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -RuntimeDirectory @('build/ci-gcc/src/adapters/hdhomerun',"$env:TSDUCK/lib") -LicenseDirectory @("$share/sentry-native","$share/spdlog","$share/fmt","$share/nlohmann-json")
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qvntuner-${{ matrix.rid }}
           path: artifacts/qvntuner/${{ matrix.rid }}
@@ -93,10 +96,10 @@ jobs:
       matrix:
         preset: [gcc-asan, gcc-tsan]
     runs-on: ubuntu-24.04
-    container: gcc:16-trixie
+    container: gcc:16-trixie@sha256:05005d4d1cb504925eb8241930b9fb8c8ade4b09d031b14943781391d6086cde
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Dependencies
@@ -117,10 +120,10 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1.13.0
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       - name: TSDuck and vcpkg
         shell: pwsh
         run: . ./cmake/ci/windows-dependencies.ps1
@@ -149,11 +152,11 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: c-cpp,actions
           build-mode: none
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4

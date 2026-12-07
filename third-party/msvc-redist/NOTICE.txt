@@ -1,0 +1,6 @@
+Microsoft Visual C++ V14 redistributable runtime files
+
+These files are distributed unmodified from the licensed Visual Studio toolset.
+Microsoft software license terms and the Visual Studio 2026 distributable-code list:
+https://visualstudio.microsoft.com/license-terms/
+https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution

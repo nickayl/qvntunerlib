@@ -4,7 +4,7 @@ set -euo pipefail
 [[ "$VERSION_CODENAME" == trixie ]]
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl git ninja-build zip unzip pkg-config patchelf \
-  autoconf autoconf-archive automake libtool make bison flex libicu-dev libssl-dev
+  autoconf autoconf-archive automake libtool make bison flex python3 libicu-dev libssl-dev
 case "$(uname -m)" in
   x86_64)
     debarch=amd64; cmakearch=x86_64; psarch=x64
@@ -41,6 +41,9 @@ mkdir -p /opt/pwsh
 tar -xzf "$work/powershell-7.7.0-linux-${psarch}.tar.gz" -C /opt/pwsh
 chmod +x /opt/pwsh/pwsh
 printf '%s\n' /opt/cmake/bin /opt/pwsh >> "$GITHUB_PATH"
-git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+baseline=$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')
+git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg.git "$RUNNER_TEMP/vcpkg"
+git -C "$RUNNER_TEMP/vcpkg" checkout --detach "$baseline"
+test "$(git -C "$RUNNER_TEMP/vcpkg" rev-parse HEAD)" = "$baseline"
 "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 printf 'VCPKG_ROOT=%s\n' "$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"

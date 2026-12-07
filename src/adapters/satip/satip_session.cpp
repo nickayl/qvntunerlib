@@ -313,7 +313,7 @@ std::expected<void, TunerError> SatIpSession::start(const domain::Multiplex& mul
     stop();
     const auto endpoint = SatIpEndpoint::from(source_);
     const auto query = SatIpQuery().encode(multiplex);
-    if (index_ != 0 || !endpoint) {
+    if (index_ >= tuner_count || !endpoint) {
         return std::unexpected(TunerError::failed);
     }
     if (!query) {
@@ -341,7 +341,7 @@ std::expected<application::SignalReading, TunerError> SatIpSession::signal()
 bool SatIpSession::present() const
 {
     const auto endpoint = SatIpEndpoint::from(source_);
-    if (!endpoint) {
+    if (index_ >= tuner_count || !endpoint) {
         return false;
     }
     Connection probe(*endpoint, endpoint->root());

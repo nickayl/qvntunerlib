@@ -15,7 +15,7 @@ public:
     /// @param request The server address, lock wait and decoder.
     explicit SatIpBackend(application::BackendRequest request);
     /// @inheritdoc
-    [[nodiscard]] std::size_t tuners() const override { return 1; }
+    [[nodiscard]] std::size_t tuners() const override { return SatIpSession::tuner_count; }
     /// @inheritdoc
     [[nodiscard]] std::unique_ptr<application::Tuner> tuner(std::size_t index) const override;
     /// @inheritdoc

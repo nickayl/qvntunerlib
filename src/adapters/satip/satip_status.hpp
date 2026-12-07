@@ -41,24 +41,32 @@ class SatIpStatus final {
     template<ScopedStatus Role, std::size_t N>
     [[nodiscard]] Role decode(const std::array<std::pair<Role, Wire>, N>& table, std::int32_t status, Role fallback, spdlog::logger* logger) const noexcept
     {
-        std::array<std::pair<Wire, Role>, N> reversed{};
-        std::ranges::transform(table, reversed.begin(), [](const auto& row) { return std::pair{row.second, row.first}; });
-        return map_status(reversed, static_cast<Wire>(status), fallback, [&](Wire value) {
-            if (!known(value) && logger) {
+        if (!known(status)) {
+            if (logger) {
                 static std::atomic_flag reported{};
                 if (!reported.test_and_set()) {
                     SPDLOG_LOGGER_WARN(logger, "Unknown SAT>IP ABI status {}.", status);
                 }
             }
-        });
+            return fallback;
+        }
+        std::array<std::pair<Wire, Role>, N> reversed{};
+        std::ranges::transform(table, reversed.begin(), [](const auto& row) { return std::pair{row.second, row.first}; });
+        return map_status(reversed, static_cast<Wire>(status), fallback, [](Wire) {});
     }
 
 public:
     /// @brief Encodes a tuner refusal.
+    /// @param value The application status.
+    /// @return The fixed wire code.
     [[nodiscard]] std::int32_t write(Tuner value) const noexcept { return encode(tuner_table, value, QVN_SI_FAILED); }
     /// @brief Encodes a channel refusal.
+    /// @param value The application status.
+    /// @return The fixed wire code.
     [[nodiscard]] std::int32_t write(Channel value) const noexcept { return encode(channel_table, value, QVN_SI_FAILED); }
     /// @brief Encodes the end of a packet stream.
+    /// @param value The application status.
+    /// @return The fixed wire code.
     [[nodiscard]] std::int32_t write(End value) const noexcept { return encode(stream_table, value, QVN_SI_SOURCE_ENDED); }
     /// @brief Decodes a tuner refusal and reports unknown wire values once.
     [[nodiscard]] Tuner tuner(std::int32_t status, spdlog::logger* logger = nullptr) const noexcept
@@ -76,7 +84,7 @@ public:
         return decode(stream_table, status, End::source_ended, logger);
     }
     /// @brief Determines whether the status belongs to this ABI.
-    [[nodiscard]] bool known(std::int32_t status) const noexcept { return status >= QVN_SI_OK && status <= QVN_SI_INVALID_REQUEST; }
+    [[nodiscard]] bool known(std::int32_t status) const noexcept { return status >= QVN_SI_OK && status <= QVN_SI_INTERNAL_FAILURE; }
 };
 
 } // namespace qvn::adapters

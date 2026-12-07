@@ -2,6 +2,17 @@
 
 All notable changes to qvntuner are documented in this file. Versions follow Semantic Versioning. The native HTTP interface retains its independent API version.
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- Release packaging with embedded revision, binary architecture, runtime licence closure and atomic publication checks.
+- Windows runtime smoke probes and versioned payload manifests.
+- Pinned Jammy builder for linux-x64 with a glibc 2.35 floor. The linux-x64 payload awaits execution of that builder.
+
+### Fixed
+- SAT>IP transport validation before tuner reservation, full delivery-specific SES1 reports and session cleanup on preemption.
+- Bounded reclaim after control disconnects and credential-safe bridge error notices.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

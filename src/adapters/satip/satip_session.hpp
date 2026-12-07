@@ -18,6 +18,8 @@ namespace qvn::adapters {
 /// @brief Owns one unicast SAT>IP RTSP session and its RTP/RTCP reception.
 class SatIpSession final {
 public:
+    /// @brief The number of tuner indices represented by one configured server.
+    static constexpr std::size_t tuner_count = 1;
     /// @brief Initializes an unopened session.
     /// @param source The configured RTSP server address.
     /// @param index The local tuner index; one configured session uses index zero.

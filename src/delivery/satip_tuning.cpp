@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <map>
+#include <format>
 
 namespace qvn::delivery {
 namespace {
@@ -118,12 +119,14 @@ std::optional<SatIpTuning> SatIpTuning::read(std::string_view query)
             pipe = *domain::Plp::from(static_cast<int>(*value));
         }
         return SatIpTuning{std::make_unique<domain::TerrestrialMultiplex>(*frequency, static_cast<std::uint32_t>(*width), pipe,
-            system == "dvbt2" ? domain::TerrestrialGeneration::second : domain::TerrestrialGeneration::first), *pids};
+            system == "dvbt2" ? domain::TerrestrialGeneration::second : domain::TerrestrialGeneration::first), *pids,
+            {"1.1", std::format("{},{},{},,,,,{},,", fields["freq"], fields["bw"], system, fields["plp"]), std::string(fields["pids"])}};
     }
     if (system == "dvbc" && !fields.contains("bw") && !fields.contains("plp")) {
         const auto symbols = decimal(fields["sr"], 3);
         if (symbols && *symbols > 0 && *symbols <= 20'000'000) {
-            return SatIpTuning{std::make_unique<domain::CableMultiplex>(*frequency, static_cast<std::uint32_t>(*symbols)), *pids};
+            return SatIpTuning{std::make_unique<domain::CableMultiplex>(*frequency, static_cast<std::uint32_t>(*symbols)), *pids,
+                {"1.2", std::format("{},,dvbc,,{},,,,", fields["freq"], fields["sr"]), std::string(fields["pids"])}};
         }
     }
     return std::nullopt;

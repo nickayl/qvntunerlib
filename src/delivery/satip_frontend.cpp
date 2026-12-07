@@ -1,6 +1,8 @@
 #include "delivery/satip_frontend.hpp"
 #include "adapters/satip/live555_environment.hpp"
 #include "delivery/satip_tuning.hpp"
+#include "delivery/satip_transport.hpp"
+#include "delivery/satip_reception_report.hpp"
 #include "delivery/udp_socket.hpp"
 
 #include <BasicUsageEnvironment.hh>
@@ -11,6 +13,7 @@
 #include <chrono>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string_view>
@@ -25,8 +28,8 @@ constexpr std::size_t frame_size = 7 * packet_size;
 
 class TransportSource final : public FramedSource {
 public:
-    TransportSource(UsageEnvironment& environment, std::unique_ptr<application::ChannelStream> stream, SatIpPids pids)
-        : FramedSource(environment), stream_(std::move(stream)), pids_(std::move(pids)) {}
+    TransportSource(UsageEnvironment& environment, std::unique_ptr<application::ChannelStream> stream, SatIpPids pids, std::function<void()> ended)
+        : FramedSource(environment), stream_(std::move(stream)), pids_(std::move(pids)), ended_(std::move(ended)) {}
     ~TransportSource() override { envir().taskScheduler().unscheduleDelayedTask(nextTask()); }
 
 private:
@@ -51,6 +54,7 @@ private:
             auto bytes = stream_->read(0ms);
             if (!bytes && bytes.error() != application::StreamEnd::idle) {
                 stream_.reset();
+                if (ended_) { ended_(); }
                 handleClosure();
                 return;
             }
@@ -78,6 +82,7 @@ private:
 
     std::unique_ptr<application::ChannelStream> stream_;
     SatIpPids pids_;
+    std::function<void()> ended_;
     std::vector<std::uint8_t> kept_;
     std::size_t offset_ = 0;
 };
@@ -85,15 +90,16 @@ private:
 class TransportSubsession final : public OnDemandServerMediaSubsession {
 public:
     TransportSubsession(UsageEnvironment& environment, application::MultiplexView view, SatIpPids pids,
-        const application::SignalReadings& signal)
-        : OnDemandServerMediaSubsession(environment, False), view_(std::move(view)), pids_(std::move(pids)), signal_(signal) {}
+        const application::SignalReadings& signal, SatIpReceptionParameters report, std::function<void()> ended)
+        : OnDemandServerMediaSubsession(environment, False), view_(std::move(view)), pids_(std::move(pids)), signal_(signal), report_(std::move(report)), ended_(std::move(ended)) {}
     ~TransportSubsession() override { cancel_announcement(); }
+    void release_pending() noexcept { view_.stream.reset(); }
 
 private:
     FramedSource* createNewStreamSource(unsigned session_id, unsigned& bitrate) override
     {
         bitrate = 30'000;
-        return new TransportSource(envir(), session_id == 0 ? nullptr : std::move(view_.stream), pids_);
+        return new TransportSource(envir(), session_id == 0 ? nullptr : std::move(view_.stream), pids_, session_id == 0 ? std::function<void()>{} : ended_);
     }
 
     RTPSink* createNewRTPSink(Groupsock* groupsock, unsigned char, FramedSource*) override
@@ -140,34 +146,9 @@ private:
         if (!rtcp) {
             return;
         }
-        const auto reading = signal_.read(view_.tuner);
-        const auto scale = [](const std::optional<application::SignalMeasure>& measure, unsigned maximum) {
-            if (!measure) {
-                return 0u;
-            }
-            if (measure->unit == application::SignalUnit::percent) {
-                return static_cast<unsigned>(std::clamp(measure->value, 0LL, 100LL)) * maximum / 100u;
-            }
-            if (measure->unit == application::SignalUnit::counter) {
-                return static_cast<unsigned>(std::clamp(measure->value, 0LL, static_cast<long long>(maximum)));
-            }
-            return 0u;
-        };
-        const auto strength = reading ? scale(reading->strength, 255) : 0u;
-        const auto quality = reading ? scale(reading->quality, 15) : 0u;
-        const auto text = std::format("ver=1.2;tuner={},{},{},{},", view_.tuner + 1, strength, !reading || reading->locked ? 1 : 0, quality);
         // LIVE555 truncates APP names; SES1 needs all four bytes.
-        if (!sink || !rtcp->RTCPgs()) {
-            return;
-        }
-        const auto ssrc = sink->SSRC();
-        const auto length = 3 + (text.size() + 3) / 4;
-        std::vector<std::uint8_t> packet{0x80, 204, static_cast<std::uint8_t>(length >> 8), static_cast<std::uint8_t>(length & 255),
-            static_cast<std::uint8_t>(ssrc >> 24), static_cast<std::uint8_t>(ssrc >> 16),
-            static_cast<std::uint8_t>(ssrc >> 8), static_cast<std::uint8_t>(ssrc), 'S', 'E', 'S', '1',
-            0, 0, static_cast<std::uint8_t>(text.size() >> 8), static_cast<std::uint8_t>(text.size() & 255)};
-        packet.insert(packet.end(), text.begin(), text.end());
-        packet.resize((length + 1) * 4);
+        if (!sink || !rtcp->RTCPgs()) { return; }
+        auto packet = SatIpReceptionReport().packet(view_.tuner, signal_.read(view_.tuner), sink->SSRC(), report_);
         static_cast<void>(rtcp->RTCPgs()->output(envir(), packet.data(), static_cast<unsigned>(packet.size())));
         announcement_ = envir().taskScheduler().scheduleDelayedTask(500'000, scheduled, this);
     }
@@ -175,6 +156,8 @@ private:
     application::MultiplexView view_;
     SatIpPids pids_;
     const application::SignalReadings& signal_;
+    SatIpReceptionParameters report_;
+    std::function<void()> ended_;
     TaskToken announcement_ = nullptr;
     void* token_ = nullptr;
 };
@@ -194,31 +177,6 @@ private:
     return line.substr(question + 1, line.size() - suffix.size() - question - 1);
 }
 
-[[nodiscard]] bool unicast_transport(std::string_view request)
-{
-    while (!request.empty()) {
-        const auto end = request.find("\r\n");
-        const auto line = request.substr(0, end);
-        if (line.size() > 1024) {
-            return false;
-        }
-        std::string lower(line);
-        std::ranges::transform(lower, lower.begin(), [](unsigned char value) {
-            return static_cast<char>(value >= 'A' && value <= 'Z' ? value + ('a' - 'A') : value);
-        });
-        if (lower.starts_with("transport:")) {
-            return lower.find("rtp/avp;") != lower.npos && lower.find(";unicast;") != lower.npos &&
-                lower.find("client_port=") != lower.npos && lower.find("destination=") == lower.npos &&
-                lower.find("multicast") == lower.npos && lower.find("interleaved") == lower.npos;
-        }
-        if (end == request.npos) {
-            break;
-        }
-        request.remove_prefix(end + 2);
-    }
-    return false;
-}
-
 struct SessionState {
     application::MultiplexStreams& streams;
     const application::SignalReadings& signal;
@@ -229,8 +187,8 @@ struct SessionState {
 class SatIpServer final : public RTSPServer {
 public:
     SatIpServer(UsageEnvironment& environment, int socket, Port port, application::MultiplexStreams& streams,
-        const application::SignalReadings& signal, spdlog::logger& logger)
-        : RTSPServer(environment, socket, -1, port, nullptr, 30), state_(std::make_shared<SessionState>(SessionState{streams, signal, logger}))
+        const application::SignalReadings& signal, spdlog::logger& logger, unsigned reclamation)
+        : RTSPServer(environment, socket, -1, port, nullptr, reclamation), state_(std::make_shared<SessionState>(SessionState{streams, signal, logger}))
     {
         disableStreamingRTPOverTCP();
     }
@@ -239,20 +197,24 @@ private:
     class Connection final : public RTSPClientConnection {
     public:
         Connection(SatIpServer& server, int socket, const sockaddr_storage& address) : RTSPClientConnection(server, socket, address) {}
-        void stream_id(unsigned id)
+        bool stream_id(unsigned id)
         {
             std::string response(reinterpret_cast<const char*>(fResponseBuffer));
             if (!response.starts_with("RTSP/1.0 200 ")) {
-                return;
+                return false;
             }
             const auto ending = response.find("\r\n\r\n");
             if (ending == response.npos) {
-                return;
+                setRTSPResponse("500 Internal Server Error");
+                return false;
             }
             response.insert(ending + 2, std::format("com.ses.streamID: {}\r\n", id));
             if (response.size() < sizeof(fResponseBuffer)) {
                 std::memcpy(fResponseBuffer, response.c_str(), response.size() + 1);
+                return true;
             }
+            setRTSPResponse("500 Internal Server Error");
+            return false;
         }
     };
 
@@ -262,6 +224,7 @@ private:
             : RTSPClientSession(server, id), state_(std::move(state)) { ++state_->sessions; }
         ~Session() override
         {
+            envir().taskScheduler().unscheduleDelayedTask(end_task_);
             if (media_) {
                 fOurServer.removeServerMediaSession(media_);
             }
@@ -277,16 +240,19 @@ private:
             }
             if (state_->sessions > 64) {
                 setRTSPResponse(connection, "503 Service Unavailable");
+                schedule_end();
                 return;
             }
-            if (!unicast_transport(request)) {
+            if (!SatIpTransport::read(request)) {
                 setRTSPResponse(connection, "461 Unsupported Transport");
+                schedule_end();
                 return;
             }
             const auto query = tuning_query(request);
             auto tuning = query ? SatIpTuning::read(*query) : std::nullopt;
             if (!tuning) {
                 setRTSPResponse(connection, "400 Bad Request");
+                schedule_end();
                 return;
             }
             std::expected<application::MultiplexView, application::ChannelOpenError> view = std::unexpected(application::ChannelOpenError::failed);
@@ -299,18 +265,70 @@ private:
                 SPDLOG_LOGGER_DEBUG(&state_->logger, "SAT>IP viewer refused: {}.", application::code_of(view.error()));
                 setRTSPResponse(connection, view.error() == application::ChannelOpenError::tuner_busy
                     ? "503 Service Unavailable" : "404 Not Found");
+                schedule_end();
                 return;
             }
             const auto name = std::format("stream={}", fOurSessionId);
-            media_ = ServerMediaSession::createNew(envir(), name.c_str(), "SAT>IP", "Quven tuner");
-            media_->addSubsession(new TransportSubsession(envir(), std::move(*view), std::move(tuning->pids), state_->signal));
-            fOurServer.addServerMediaSession(media_);
+            adapters::MediumOwner<ServerMediaSession> media(ServerMediaSession::createNew(envir(), name.c_str(), "SAT>IP", "Quven tuner"));
+            adapters::MediumOwner<TransportSubsession> subsession(new TransportSubsession(envir(), std::move(*view),
+                std::move(tuning->pids), state_->signal, std::move(tuning->report), [this] { schedule_end(); }));
+            if (!media || !media->addSubsession(subsession.get())) {
+                setRTSPResponse(connection, "500 Internal Server Error");
+                schedule_end();
+                return;
+            }
+            auto* pending = subsession.release();
+            fOurServer.addServerMediaSession(media.get());
+            media_ = media.release();
+            SetupGuard guard(*this, *pending);
             RTSPClientSession::handleCmd_SETUP(connection, "", name.c_str(), request);
-            static_cast<Connection*>(connection)->stream_id(fOurSessionId);
+            if (static_cast<Connection*>(connection)->stream_id(fOurSessionId)) {
+                guard.commit();
+            }
+        }
+
+        class SetupGuard final {
+        public:
+            SetupGuard(Session& session, TransportSubsession& pending) : session_(session), pending_(pending) {}
+            ~SetupGuard()
+            {
+                if (!committed_) { session_.discard_setup(pending_); }
+            }
+            void commit() noexcept { committed_ = true; }
+        private:
+            Session& session_;
+            TransportSubsession& pending_;
+            bool committed_ = false;
+        };
+
+        void discard_setup(TransportSubsession& pending)
+        {
+            pending.release_pending();
+            reclaimStreamStates();
+            if (media_) {
+                fOurServer.removeServerMediaSession(media_);
+                media_ = nullptr;
+            }
+            schedule_end();
+        }
+
+        void schedule_end()
+        {
+            if (!end_task_) {
+                end_task_ = envir().taskScheduler().scheduleDelayedTask(0, end_session, this);
+            }
+        }
+
+        static void end_session(void* data)
+        {
+            auto* session = static_cast<Session*>(data);
+            session->end_task_ = nullptr;
+            delete session;
         }
 
         std::shared_ptr<SessionState> state_;
         ServerMediaSession* media_ = nullptr;
+        TaskToken end_task_ = nullptr;
     };
 
     ClientConnection* createNewClientConnection(int socket, const sockaddr_storage& address) override
@@ -361,8 +379,8 @@ private:
 
 class SatIpFrontend::Runtime final {
 public:
-    Runtime(application::MultiplexStreams& streams, const application::SignalReadings& signal, spdlog::logger& logger)
-        : streams_(streams), signal_(signal), logger_(logger) {}
+    Runtime(application::MultiplexStreams& streams, const application::SignalReadings& signal, spdlog::logger& logger, SatIpFrontendOptions options)
+        : streams_(streams), signal_(signal), logger_(logger), options_(options) {}
     ~Runtime()
     {
         worker_.request_stop();
@@ -379,7 +397,7 @@ public:
         if (socket < 0) {
             return std::nullopt;
         }
-        server_.reset(new SatIpServer(runtime_.environment(), socket, port, streams_, signal_, logger_));
+        server_.reset(new SatIpServer(runtime_.environment(), socket, port, streams_, signal_, logger_, static_cast<unsigned>(options_.reclamation.count())));
         worker_ = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested()) {
                 EventLoopWatchVariable watch{0};
@@ -395,19 +413,23 @@ private:
     application::MultiplexStreams& streams_;
     const application::SignalReadings& signal_;
     spdlog::logger& logger_;
+    SatIpFrontendOptions options_;
     adapters::Live555Environment runtime_;
     adapters::MediumOwner<SatIpServer> server_;
     std::jthread worker_;
 };
 
-SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), streams_(streams), signal_(signal) {}
+SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger, SatIpFrontendOptions options)
+    : DeliveryFrontend(std::move(logger)), streams_(streams), signal_(signal), options_(options) {}
 
 SatIpFrontend::~SatIpFrontend() { stop(); }
 
 std::expected<std::uint16_t, FrontendError> SatIpFrontend::bind(const std::string& host, std::uint16_t port)
 {
-    auto runtime = std::make_unique<Runtime>(streams_, signal_, log());
+    if (options_.reclamation.count() <= 0 || static_cast<std::uint64_t>(options_.reclamation.count()) > (std::numeric_limits<unsigned>::max)()) {
+        return std::unexpected(FrontendError::bind_failed);
+    }
+    auto runtime = std::make_unique<Runtime>(streams_, signal_, log(), options_);
     const auto bound = runtime->start(host, port);
     if (!bound) {
         return std::unexpected(FrontendError::bind_failed);

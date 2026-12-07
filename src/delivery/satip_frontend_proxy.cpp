@@ -48,7 +48,10 @@ private:
         *handle = nullptr;
         try {
             auto& self = *static_cast<Runtime*>(value);
-            auto view = self.streams_.open_multiplex(*carrier_from_wire(*carrier));
+            const auto tuning = carrier_from_wire(*carrier);
+            std::expected<application::MultiplexView, application::ChannelOpenError> view = std::unexpected(application::ChannelOpenError::failed);
+            try { view = self.streams_.open_multiplex(*tuning); }
+            catch (...) { return QVN_SI_INTERNAL_FAILURE; }
             if (!view) {
                 SPDLOG_LOGGER_DEBUG(&self.logger_, "SAT>IP viewer refused: {}.", application::code_of(view.error()));
                 return SatIpStatus().write(view.error());
@@ -124,7 +127,13 @@ private:
     static void QVN_SI_CALL notice(void* value, std::int32_t status, qvn_native_text message) noexcept
     {
         if (value && message.data && message.size <= 256) {
-            report_failure(value, status, {message.data, static_cast<std::size_t>(message.size)});
+            const std::string_view diagnostic(message.data, static_cast<std::size_t>(message.size));
+            if (status == QVN_SI_NOTICE_INTERNAL_FAILURE) {
+                auto& self = *static_cast<Runtime*>(value);
+                SPDLOG_LOGGER_ERROR(&self.logger_, "SAT>IP bridge internal failure: {}.", NativeDiagnosticText().safe(diagnostic));
+                return;
+            }
+            report_failure(value, status, diagnostic);
         }
     }
 
@@ -135,13 +144,16 @@ private:
     NativeHandle<qvn_si_server, &SatIpBridge::server_destroy> server_;
 };
 
-SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), streams_(streams), signal_(signal) {}
+SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger, SatIpFrontendOptions options)
+    : DeliveryFrontend(std::move(logger)), streams_(streams), signal_(signal), options_(options) {}
 
 SatIpFrontend::~SatIpFrontend() { stop(); }
 
 std::expected<std::uint16_t, FrontendError> SatIpFrontend::bind(const std::string& host, std::uint16_t port)
 {
+    if (options_.reclamation != SatIpFrontendOptions::default_reclamation) {
+        return std::unexpected(FrontendError::bind_failed);
+    }
     try {
         auto runtime = std::make_unique<Runtime>(streams_, signal_, log());
         const auto bound = runtime->start(host, port);

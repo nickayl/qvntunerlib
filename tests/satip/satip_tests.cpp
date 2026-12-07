@@ -1,3 +1,4 @@
+#include <limits>
 #include <algorithm>
 #include <chrono>
 #include <string>
@@ -116,8 +117,15 @@ TEST_CASE("An invalid SAT>IP source and out-of-range local tuner index refuse be
     const auto bad = invalid.start(carrier);
     REQUIRE_FALSE(bad);
     CHECK(bad.error() == application::TunerError::failed);
-    adapters::SatIpSession out_of_range("127.0.0.1", 1, 1ms);
+    testing::FakeSatIp server;
+    REQUIRE(server.ready());
+    adapters::SatIpSession out_of_range(server.origin(), 1, 1ms);
+    CHECK_FALSE(out_of_range.present());
+    adapters::SatIpSession extreme(server.origin(), (std::numeric_limits<std::size_t>::max)(), 1ms);
+    CHECK_FALSE(extreme.present());
     const auto refused = out_of_range.start(carrier);
     REQUIRE_FALSE(refused);
     CHECK(refused.error() == application::TunerError::failed);
+    CHECK_FALSE(extreme.start(carrier));
+    CHECK(server.requests().empty());
 }

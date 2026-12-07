@@ -8,6 +8,12 @@ if(QVN_SENTRY)
     qvn_stage_sentry_runtime(qvn_host_tests)
 endif()
 find_program(QVN_HOST_POWERSHELL NAMES pwsh)
+if(QVN_HOST_POWERSHELL)
+    add_test(NAME qvn_package_contract COMMAND ${QVN_HOST_POWERSHELL} -NoProfile -File
+        ${PROJECT_SOURCE_DIR}/tests/packaging/native_package_contract_tests.ps1
+        -Module ${PROJECT_SOURCE_DIR}/cmake/NativePackageContracts.psm1 -Work ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(qvn_package_contract PROPERTIES TIMEOUT 90)
+endif()
 find_program(QVN_HOST_TSP NAMES tsp HINTS "$ENV{ProgramFiles}/TSDuck/bin")
 if(WIN32 AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP AND TARGET qvn::tsduck)
     add_executable(qvn_host_break_probe console_break_probe.cpp)

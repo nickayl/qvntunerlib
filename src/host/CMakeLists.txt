@@ -82,6 +82,7 @@ target_include_directories(qvn_host_sentry PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
 qvn_target_warnings(qvn_host_sentry)
 
 add_executable(qvntuner main.cpp)
+target_compile_definitions(qvntuner PRIVATE QVN_SOURCE_COMMIT="${QVN_SOURCE_COMMIT}")
 target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::host_logging qvn::host_sentry qvn::delivery)
 qvn_stage_sentry_runtime(qvntuner)
 if(MSVC)

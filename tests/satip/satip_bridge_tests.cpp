@@ -1,3 +1,4 @@
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 #include "adapters/satip/satip_bridge.hpp"
 #include "adapters/native_signal_wire.hpp"
@@ -12,7 +13,8 @@ TEST_CASE("The SAT>IP C ABI rejects incomplete handles and validates the shared 
     CHECK(bridge.client_create({nullptr, 1}, 0, 1) == nullptr);
     CHECK(bridge.client_create({"x", 1}, 0, 60001) == nullptr);
     CHECK(bridge.diagnostic(nullptr, nullptr) == "bridge.invalid_request");
-    CHECK(bridge.client_create({"x", 1}, 2, 1) == nullptr);
+    CHECK(bridge.client_create({"x", 1}, 1, 1) == nullptr);
+    CHECK(bridge.client_create({"x", 1}, (std::numeric_limits<std::uint64_t>::max)(), 1) == nullptr);
     CHECK(bridge.client_present(nullptr) == QVN_SI_GONE);
     CHECK(bridge.client_start(nullptr, nullptr) == QVN_SI_FAILED);
     CHECK(bridge.client_packets(nullptr, nullptr, nullptr) == QVN_SI_FAILED);

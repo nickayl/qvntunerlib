@@ -63,7 +63,8 @@ public:
         "                [--satip | --no-satip] [--satip-port <1-65535>] [--satip-description-port <1-65535>] [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n"
         "       qvntuner --service --config <file>\n"
         "       qvntuner --install-service --config <absolute file> [--data <absolute folder>] [--user]\n"
-        "       qvntuner --remove-service [--user]\n";
+        "       qvntuner --remove-service [--user]\n"
+        "       qvntuner --version | --build-info | --check-runtime\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.

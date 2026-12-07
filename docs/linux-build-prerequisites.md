@@ -88,3 +88,11 @@ ctest --test-dir "$HOME/qvntuner-lane1/build" --output-on-failure --timeout 90
 Use a separate out-of-tree build and vcpkg install directory per worker. This distribution compiler is experimental; it is not proof of the released GCC 16 CI container.
 
 The transport-enabled release uses the manifest `telemetry` feature (Sentry Native 0.17.7, transport only). The WSL focused proof without the unavailable SDK build uses `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON -DQVN_SENTRY=OFF`; this does not prove the Linux transport-enabled CI job. The CI job installs the unmodified port's autotools prerequisites.
+
+## Distribution build
+
+- linux-x64 minimum glibc: 2.35 (Ubuntu 22.04 LTS).
+- Builder: `cmake/ci/linux-jammy.Dockerfile` (pinned Ubuntu image, pinned GCC 16 snapshot, CMake, Ninja, PowerShell and TSDuck fork revision).
+- Toolchain package: GCC 16 Jammy PPA snapshot, not the stable Windows GCC 16.2 reference.
+- Build entry point: `cmake/ci/build-linux-jammy.sh`, with the exact source revision and a writable lane-owned /work mount.
+- Packaging rejects any required GLIBC symbol version above the declared minimum. The Ubuntu 26.04 development build is not a distributable Linux payload.

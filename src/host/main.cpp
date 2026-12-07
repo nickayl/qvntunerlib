@@ -17,6 +17,7 @@
 #include <spdlog/sinks/stdout_sinks.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/spdlog.h>
+#include <spdlog/sinks/null_sink.h>
 
 #include "application/lineup_guide.hpp"
 #include "application/lineup_persistence.hpp"
@@ -346,6 +347,20 @@ int main(int argc, char* argv[])
     const std::vector<std::string_view> arguments(argv + (argc > 0 ? 1 : 0), argv + argc);
     if (arguments.size() == 1 && arguments.front() == "--version") {
         std::cout << "qvntuner " << delivery::NativeApiFrontend::product_version << '\n';
+        return 0;
+    }
+    if (arguments.size() == 1 && arguments.front() == "--build-info") {
+        std::cout << std::format(R"({{"version":"{}","sourceCommit":"{}"}})", delivery::NativeApiFrontend::product_version, QVN_SOURCE_COMMIT) << '\n';
+        return 0;
+    }
+    if (arguments.size() == 1 && arguments.front() == "--check-runtime") {
+        const auto quiet = std::make_shared<spdlog::logger>("runtime-probe", std::make_shared<spdlog::sinks::null_sink_mt>());
+        const DefaultLoggerScope default_logger(quiet);
+        if (const auto runtime = host::BuiltInBackends().verify_runtime(); !runtime) {
+            std::cerr << runtime.error() << '\n';
+            return 2;
+        }
+        std::cout << "runtime ready\n";
         return 0;
     }
     const auto command = host::ServiceCommandReader().read(arguments);

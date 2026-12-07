@@ -49,6 +49,10 @@ public:
     /// @param catalogue The catalogue to fill.
     /// @return Whether a decoder is available, or why composition failed.
     [[nodiscard]] std::expected<bool, std::string> add_to(BackendCatalogue& catalogue) const;
+
+    /// @brief Opens the compiled runtime roles without accessing a tuner.
+    /// @return Success, or a named runtime refusal.
+    [[nodiscard]] std::expected<void, std::string> verify_runtime() const;
 };
 
 } // namespace qvn::host

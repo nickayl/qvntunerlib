@@ -1,6 +1,7 @@
 #include "host/backend_catalogue.hpp"
 
 #include <utility>
+#include <exception>
 
 #if defined(QVN_HAS_TSDUCK)
 #include "adapters/tsduck/tsduck_backend.hpp"
@@ -17,6 +18,9 @@
 #endif
 #if defined(QVN_HAS_SATIP)
 #include "adapters/satip/satip_backend.hpp"
+#if defined(_WIN32) && !defined(_MSC_VER)
+#include "adapters/satip/satip_bridge.hpp"
+#endif
 #endif
 #if defined(QVN_HAS_USBHOST)
 #include "adapters/usbhost/usbhost_backend.hpp"
@@ -98,6 +102,26 @@ std::expected<bool, std::string> BuiltInBackends::add_to([[maybe_unused]] Backen
     add<adapters::UsbHostBackend>(catalogue, "usbhost", decoding);
 #endif
     return static_cast<bool>(decoding);
+}
+
+std::expected<void, std::string> BuiltInBackends::verify_runtime() const
+{
+    BackendCatalogue catalogue;
+    const auto composed = add_to(catalogue);
+    if (!composed) {
+        return std::unexpected(composed.error());
+    }
+    if (catalogue.names().empty()) {
+        return std::unexpected("No tuner backend is available");
+    }
+#if defined(QVN_HAS_SATIP) && defined(_WIN32) && !defined(_MSC_VER)
+    try {
+        const adapters::SatIpBridge bridge;
+    } catch (const std::exception& error) {
+        return std::unexpected(std::string(error.what()));
+    }
+#endif
+    return {};
 }
 
 } // namespace qvn::host

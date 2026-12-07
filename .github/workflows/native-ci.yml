@@ -9,10 +9,10 @@ jobs:
     runs-on: windows-2025-vs2026
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ilammy/msvc-dev-cmd@v1.13.0
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
       - name: TSDuck SDK and native C ABI producers
         shell: pwsh
         run: |
@@ -22,7 +22,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/ci-msvc --target qvn_tsduck_bridge qvn_satip_bridge --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: msys2/setup-msys2@v2.34.0
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: UCRT64
           update: true
@@ -49,38 +49,32 @@ jobs:
         run: |
           set -euo pipefail
           export QVN_RUNTIME_BIN="$(cygpath -w "$MSYSTEM_PREFIX/bin")"
-          pwsh -NoProfile -Command '$roots=@($env:QVN_RUNTIME_BIN); if($env:VCToolsRedistDir){$roots+=@(Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | ForEach-Object FullName)}; $licenses=@("build/ci-msvc/vcpkg_installed/x64-windows/share/sentry-native"); & ./cmake/PackageNative.ps1 -Rid win-x64 -Executable build/ci-gcc/src/host/qvntuner.exe -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -RuntimeDirectory $roots -LicenseDirectory $licenses -Live555Copyright "build/ci-msvc/vcpkg_installed/x64-windows/share/live555/copyright"'
-      - uses: actions/upload-artifact@v7.0.2
+          pwsh.exe -NoProfile -File "$(cygpath -m cmake/ci/package-windows.ps1)" -GccBuild "$(cygpath -m build/ci-gcc)" -MsvcBuild "$(cygpath -m build/ci-msvc)" -RuntimeBin "$QVN_RUNTIME_BIN" -Output "$(cygpath -m artifacts/qvntuner)" -SourceCommit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qvntuner-win-x64
           path: artifacts/qvntuner/win-x64
           if-no-files-found: error
   linux-x64:
     runs-on: ubuntu-24.04
-    container: gcc:16-trixie
-    timeout-minutes: 35
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Dependencies
+      - name: Build pinned Jammy environment
         shell: bash
-        run: bash cmake/ci/linux-dependencies.sh
-      - name: GCC host and tests
+        run: docker build --platform linux/amd64 -f cmake/ci/linux-jammy.Dockerfile -t qvntuner-jammy:local cmake/ci
+      - name: Build, test and package Linux x64
         shell: bash
         run: |
           set -euo pipefail
-          g++ --version
-          CC=gcc CXX=g++ cmake --preset gcc -B build/ci-gcc -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" -DQVN_SOURCE_COMMIT="$GITHUB_SHA"
-          cmake --build build/ci-gcc --parallel 4
-          ctest --test-dir build/ci-gcc --output-on-failure --timeout 90 -j 2
-      - name: Package Linux RID
-        shell: pwsh
-        run: |
-          ./cmake/PackageNative.ps1 -Rid linux-x64 -Executable build/ci-gcc/src/host/qvntuner -Output artifacts/qvntuner -SourceCommit $env:GITHUB_SHA -LicenseDirectory @('build/ci-gcc/vcpkg_installed/x64-linux/share/sentry-native','build/ci-gcc/vcpkg_installed/x64-linux/share/spdlog','build/ci-gcc/vcpkg_installed/x64-linux/share/fmt','build/ci-gcc/vcpkg_installed/x64-linux/share/nlohmann-json')
-      - uses: actions/upload-artifact@v7.0.2
+          mkdir -p "$RUNNER_TEMP/qvn-jammy"
+          docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/qvn-jammy:/work" \
+            qvntuner-jammy:local bash /src/cmake/ci/build-linux-jammy.sh "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qvntuner-linux-x64
-          path: artifacts/qvntuner/linux-x64
+          path: ${{ runner.temp }}/qvn-jammy/payloads/${{ github.sha }}/linux-x64
           if-no-files-found: error

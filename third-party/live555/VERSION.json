@@ -1,0 +1,13 @@
+{
+  "version": "2026.11.27",
+  "vcpkgVersion": "2026-11-27",
+  "archive": "live.2026.11.27.tar.gz",
+  "sha256": "b10f5f5ae768c2fa9c175d7ad31b2e17dcbde9598ef368f012921f55ad69c336",
+  "sha512": "e347f3170560652d3ed155eaa35e671f4a9f0b68043f366cb87d7a8876175f001a1015a785d22dd8906f0d77257b97314452ff86c478cf75239ad2c11cd25864",
+  "sourceUrl": "https://src.rrz.uni-hamburg.de/files/src/live555/live.2026.11.27.tar.gz",
+  "officialUrl": "https://download.live555.com/live.2026.11.27.tar.gz",
+  "licenseSha256": {
+    "COPYING": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "COPYING.LESSER": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+  }
+}

@@ -9,6 +9,7 @@
 #include "delivery/satip_frontend.hpp"
 
 #include <spdlog/sinks/null_sink.h>
+#include <spdlog/sinks/base_sink.h>
 
 namespace {
 using namespace qvn;
@@ -35,6 +36,26 @@ void notice(qvn_si_callbacks callbacks, SatIpLastError& error, std::int32_t stat
     error.fail(status, message);
     const auto count = (std::min)(message.size(), std::size_t{256});
     callbacks.notice(callbacks.context, status, {message.data(), count});
+}
+
+class CallbackErrorSink final : public spdlog::sinks::base_sink<std::mutex> {
+public:
+    CallbackErrorSink(qvn_si_callbacks callbacks, SatIpLastError& error) : callbacks_(callbacks), error_(error) {}
+private:
+    void sink_it_(const spdlog::details::log_msg& message) override
+    {
+        if (message.level >= spdlog::level::err) {
+            notice(callbacks_, error_, QVN_SI_NOTICE_INTERNAL_FAILURE, "bridge.internal_failure");
+        }
+    }
+    void flush_() override {}
+    qvn_si_callbacks callbacks_;
+    SatIpLastError& error_;
+};
+
+std::shared_ptr<spdlog::logger> server_log(qvn_si_callbacks callbacks, SatIpLastError& error)
+{
+    return std::make_shared<spdlog::logger>("SAT>IP bridge", std::make_shared<CallbackErrorSink>(callbacks, error));
 }
 
 class CallbackStream final : public application::ChannelStream {
@@ -76,6 +97,9 @@ public:
         std::uint64_t tuner = 0;
         const auto status = callbacks_.open(callbacks_.context, &carrier, &handle, &tuner);
         if (status != QVN_SI_OK || !handle || tuner >= tuners_) {
+            if (status == QVN_SI_INTERNAL_FAILURE) {
+                notice(callbacks_, error_, QVN_SI_NOTICE_INTERNAL_FAILURE, "bridge.viewer_creation_failed");
+            }
             if (handle) {
                 callbacks_.close(callbacks_.context, handle);
             }
@@ -129,7 +153,7 @@ struct qvn_si_client {
 
 struct qvn_si_server {
     qvn_si_server(qvn_si_callbacks callbacks, std::size_t tuners)
-        : streams(callbacks, tuners, error), signal(callbacks, tuners), frontend(streams, signal, quiet_log()) {}
+        : streams(callbacks, tuners, error), signal(callbacks, tuners), frontend(streams, signal, server_log(callbacks, error)) {}
     SatIpLastError error;
     CallbackStreams streams;
     CallbackReadings signal;
@@ -143,7 +167,7 @@ qvn_si_client* QVN_SI_CALL qvn_si_client_create(qvn_native_text source, uint64_t
     qvn_si_client* client = nullptr;
     create_error.call([&] {
         auto address = text(source, 2048);
-        if (!address || index > 1 || wait_ms == 0 || wait_ms > 60'000) {
+        if (!address || index >= SatIpSession::tuner_count || wait_ms == 0 || wait_ms > 60'000) {
             return create_error.fail(QVN_SI_INVALID_REQUEST, "bridge.invalid_request");
         }
         client = new qvn_si_client(std::move(*address), static_cast<std::size_t>(index),
