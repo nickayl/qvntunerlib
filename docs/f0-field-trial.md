@@ -21,17 +21,22 @@ Facts measured on 2026-12-07 with one tuner on one antenna in Sicily; the last t
 | EIT by multiplex, 25 s each | p/f on 498, 522, 546, 562, 634, 642, 658, 674 (11 to 91 tables); a schedule table only on 522 and 634 (one each); events reach at most the next morning; no data on 586, 594, 626, 666 in that run |
 | Consequence for the guide | the air carries now and next, not days: `GuideAssembler` gives a short guide from EIT and the source still takes an XMLTV address for a week's guide |
 | The four multiplexes with no data, asked again | 586 locks and carries 32 services with 0 errors (the first failure was transient); 594, 626 and 666 answer "cannot start DirectShow graph: a device attached to the system is not functioning" at once: asked a third time, 594 and 626 answer "no input DVB signal after 10000 milliseconds": the same multiplex gives a graph fault once and no lock the next time, so qvntuner names both, retries, and keeps a scan result apart from a reception state (WinTV and its service were running throughout) |
+| Two services of one multiplex, one tune | Rai 1 (6.7 Mb/s) and Rai 2 (5.5 Mb/s) cut from the 546 MHz multiplex at once for 20 s: 0 invalid sync, 0 transport errors in either |
+| 594 MHz with WinTV closed | locks, 13 services; the earlier "no signal" was reception or a busy tuner, not the carrier |
+| One carrier asked as DVB-T, then as DVB-T2 | 682 MHz locks either way and gives the same stream (id 516, 44 services): the BDA driver picks the delivery itself, so the request cannot tell them apart |
+| Bitrate as the tell | 682 MHz carries 24.07 Mb/s and 546 MHz 19.50 Mb/s, both inside what first-generation DVB-T holds in 8 MHz; nothing received here needs DVB-T2 |
+| Tuner held by another process | a second `tsp` on the adapter while a first one holds it fails at once with "cannot start DirectShow graph: a device attached to the system is not functioning"; the same text comes when the tuner is opened straight after another process closed it. That text therefore means a busy tuner: qvntuner names it `tuner.busy`, keeps one owner per adapter and waits before reopening |
 | `tsp -P tables --all-sections` with XML | refused; binary output works |
 
 ## Owed
 
 | Check | Why |
 |---|---|
-| DVB-T2 lock and PLP | a scan asked as DVB-T2 locks the same carriers and prints no delivery system, so the BDA driver chooses by itself; whether any carrier is T2, and its pipes, is unread |
+| DVB-T2 lock and PLP | no carrier at this antenna is second generation, so T2 and its pipes need another site or a test modulator |
 | EIT schedule depth (days) on 522 and 634, longer capture | 25 s holds one table |
 | 594, 626, 666 with WinTV and its service stopped | tells a busy tuner from a driver fault |
-| Two services of one multiplex on one tuner | sharing rule of `MultiplexSharing` |
-| Faults: unplugged in capture, tuner held by WinTV, no antenna | error codes qvntuner must name |
+| `HauppaugeTVServer` stopped | the service needs an administrator to stop; every result above was taken with it running |
+| Faults: unplugged in capture, no antenna | error codes qvntuner must name; both need a hand on the hardware |
 | Library research at latest versions | HTTP and RTSP server, test framework, vcpkg ports, stdexec, sentry-native, libhdhomerun |
 
 ## macOS (session mbpro3, no hardware)
@@ -48,7 +53,7 @@ Facts measured on 2026-12-07 with one tuner on one antenna in Sicily; the last t
 
 | Library | Version | Note |
 |---|---|---|
-| TSDuck | 3.45-4798 | no vcpkg port named in the 2026.10.16 registry notes; built or installed by its own package |
+| TSDuck | 3.45-4798 | vcpkg has no `tsduck` port: found through `FindTSDuck.cmake` from its own installer or build |
 | cpp-httplib | 0.70.0 (2026-12-05) | vcpkg 2026.10.16 holds 0.59.0, older than the release: pin by overlay or fetch |
 | Catch2 | 3.16.1 | vcpkg holds 3.16.0; GoogleTest in vcpkg is 1.18.0 |
 | spdlog | 1.17.0 | bundles fmt 12.1.0 |
@@ -56,6 +61,6 @@ Facts measured on 2026-12-07 with one tuner on one antenna in Sicily; the last t
 | stdexec | 2026-05-25#1 (vcpkg) | |
 | plf-hive | 1.55.0 (vcpkg) | |
 | vcpkg registry | 2026.10.16 | baseline to pin |
-| libhdhomerun | 20261204 | LGPL, linked dynamically |
+| libhdhomerun | 20261204 | LGPL, linked dynamically; vcpkg has no port, so it is built from its sources |
 | GoogleTest | 1.18.0 | needs C++17; mbpro3 used it for the macOS proof |
-| RTSP server | owed | needed only by the SAT>IP variant (F4) |
+| RTSP server | live555 2026-09-23 (vcpkg) | needed only by the SAT>IP variant |

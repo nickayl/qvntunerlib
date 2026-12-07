@@ -1,0 +1,8 @@
+add_library(qvn_application STATIC
+    channel_numbering.cpp
+    multiplex_sharing.cpp
+    scan_use_case.cpp)
+add_library(qvn::application ALIAS qvn_application)
+target_include_directories(qvn_application PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(qvn_application PUBLIC qvn::domain)
+qvn_target_warnings(qvn_application)

@@ -10,6 +10,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include(QvnWarnings)
 
 add_subdirectory(src/domain)
+add_subdirectory(src/application)
 
 include(CTest)
 if(BUILD_TESTING)

@@ -1,0 +1,160 @@
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "application/multiplex_sharing.hpp"
+
+using namespace qvn::application;
+using qvn::domain::Frequency;
+using qvn::domain::Plp;
+
+namespace {
+
+MultiplexKey mux(std::uint64_t hertz, std::optional<Plp> plp = std::nullopt)
+{
+    return MultiplexKey{Frequency::from_hertz(hertz).value(), plp};
+}
+
+} // namespace
+
+TEST_CASE("Two viewers of one multiplex share one tuner", "[application][sharing]")
+{
+    MultiplexSharing sharing(2);
+
+    const auto first = sharing.lease<ViewerClaim>(mux(546'000'000));
+    const auto second = sharing.lease<ViewerClaim>(mux(546'000'000));
+
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(first->tuner() == second->tuner());
+    CHECK_FALSE(sharing.locked_to(1).has_value());
+}
+
+TEST_CASE("The same carrier on another pipe is another multiplex", "[application][sharing]")
+{
+    MultiplexSharing sharing(2);
+
+    const auto base = sharing.lease<ViewerClaim>(mux(546'000'000, Plp::from(0).value()));
+    const auto other = sharing.lease<ViewerClaim>(mux(546'000'000, Plp::from(1).value()));
+
+    REQUIRE(base.has_value());
+    REQUIRE(other.has_value());
+    CHECK(base->tuner() != other->tuner());
+}
+
+TEST_CASE("A viewer is refused when every tuner is locked elsewhere, and keeps no share", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    const auto holder = sharing.lease<ViewerClaim>(mux(546'000'000));
+
+    const auto refused = sharing.lease<ViewerClaim>(mux(522'000'000));
+
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error() == LeaseError::tuner_busy);
+    CHECK(code_of(refused.error()) == "tuner.busy");
+    CHECK(sharing.locked_to(0) == mux(546'000'000));
+    CHECK_FALSE(holder->revoked());
+}
+
+TEST_CASE("A recording takes the tuner viewers hold, and every one of them is told", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    const auto first = sharing.lease<ViewerClaim>(mux(546'000'000));
+    const auto second = sharing.lease<ViewerClaim>(mux(546'000'000));
+
+    const auto recording = sharing.lease<RecordingClaim>(mux(522'000'000));
+
+    REQUIRE(recording.has_value());
+    CHECK(first->revoked());
+    CHECK(second->revoked());
+    CHECK_FALSE(recording->revoked());
+    CHECK(sharing.locked_to(0) == mux(522'000'000));
+}
+
+TEST_CASE("A recording never takes a tuner another recording holds", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    const auto running = sharing.lease<RecordingClaim>(mux(546'000'000));
+    const auto watching = sharing.lease<ViewerClaim>(mux(546'000'000));
+
+    const auto refused = sharing.lease<RecordingClaim>(mux(522'000'000));
+
+    REQUIRE_FALSE(refused.has_value());
+    CHECK_FALSE(running->revoked());
+    CHECK_FALSE(watching->revoked());
+}
+
+TEST_CASE("A revoked viewer that leaves late does not free the recording's tuner", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    auto viewer = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
+    const auto recording = sharing.lease<RecordingClaim>(mux(522'000'000));
+
+    viewer.reset();
+
+    CHECK(sharing.locked_to(0) == mux(522'000'000));
+    CHECK_FALSE(sharing.lease<ViewerClaim>(mux(546'000'000)).has_value());
+}
+
+TEST_CASE("The tuner is free once its last holder leaves, in any order", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    auto first = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
+    auto second = std::make_optional(sharing.lease<ViewerClaim>(mux(546'000'000)).value());
+
+    first.reset();
+    CHECK(sharing.locked_to(0).has_value());
+    second.reset();
+
+    CHECK_FALSE(sharing.locked_to(0).has_value());
+    CHECK(sharing.lease<ViewerClaim>(mux(522'000'000)).has_value());
+}
+
+TEST_CASE("A moved lease releases once", "[application][sharing]")
+{
+    MultiplexSharing sharing(1);
+    {
+        auto lease = sharing.lease<ViewerClaim>(mux(546'000'000)).value();
+        auto moved = std::move(lease);
+        auto other = sharing.lease<ViewerClaim>(mux(546'000'000)).value();
+        other = std::move(moved);
+        CHECK(sharing.locked_to(0).has_value());
+    }
+
+    CHECK_FALSE(sharing.locked_to(0).has_value());
+}
+
+TEST_CASE("No tuner leases nothing", "[application][sharing]")
+{
+    MultiplexSharing sharing(0);
+
+    CHECK(sharing.lease<ViewerClaim>(mux(546'000'000)).error() == LeaseError::tuner_busy);
+    CHECK(sharing.lease<RecordingClaim>(mux(546'000'000)).error() == LeaseError::tuner_busy);
+    CHECK_FALSE(sharing.locked_to(0).has_value());
+}
+
+TEST_CASE("Many threads leasing and leaving leave every tuner free", "[application][sharing]")
+{
+    MultiplexSharing sharing(2);
+    {
+        std::vector<std::jthread> workers;
+        for (int worker = 0; worker < 8; ++worker) {
+            workers.emplace_back([&sharing, worker] {
+                for (int round = 0; round < 2000; ++round) {
+                    const auto key = mux(498'000'000 + 8'000'000 * static_cast<std::uint64_t>((worker + round) % 3));
+                    if (worker % 4 == 0) {
+                        auto lease = sharing.lease<RecordingClaim>(key);
+                    } else {
+                        auto lease = sharing.lease<ViewerClaim>(key);
+                    }
+                }
+            });
+        }
+    }
+
+    CHECK_FALSE(sharing.locked_to(0).has_value());
+    CHECK_FALSE(sharing.locked_to(1).has_value());
+}
