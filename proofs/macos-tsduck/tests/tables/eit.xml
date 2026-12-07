@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tsduck>
+  <!-- The injector derives present/following and schedule sections from these events. -->
+  <EIT type="pf" actual="true" service_id="101" transport_stream_id="1" original_network_id="0x2000">
+    <event event_id="1" start_time="2026-12-07 00:00:00" duration="01:00:00">
+      <short_event_descriptor language_code="eng">
+        <event_name>Present show</event_name>
+        <text>First event.</text>
+      </short_event_descriptor>
+    </event>
+    <event event_id="2" start_time="2026-12-07 01:00:00" duration="01:00:00">
+      <short_event_descriptor language_code="eng">
+        <event_name>Following show</event_name>
+        <text>Second event.</text>
+      </short_event_descriptor>
+    </event>
+    <event event_id="3" start_time="2026-12-07 20:00:00" duration="02:00:00">
+      <short_event_descriptor language_code="eng">
+        <event_name>Evening show</event_name>
+        <text>Third event, in a later schedule segment.</text>
+      </short_event_descriptor>
+    </event>
+  </EIT>
+</tsduck>
