@@ -38,6 +38,7 @@ struct Script {
     std::counting_semaphore<8> may_tune{8};
     std::counting_semaphore<8> tuning{0};
     std::optional<TunerError> refusal;
+    std::optional<std::uint64_t> gone_at;
     bool silent = false;
     bool hold_final_read = false;
     std::binary_semaphore final_reading{0};
@@ -56,6 +57,7 @@ public:
         script_.may_tune.acquire();
         ++script_.tunes;
         hertz_ = multiplex.frequency().hertz();
+        if (script_.gone_at == hertz_) { return std::unexpected(TunerError::gone); }
         if (script_.refusal) {
             return std::unexpected(*script_.refusal);
         }
@@ -82,17 +84,28 @@ private:
 
 class RecordingPersistence final : public LineupPersistence {
 public:
-    std::vector<Channel> load() override { return {}; }
-    void save(std::span<const Channel> channels) override
+    std::vector<Channel> load() noexcept override { return {}; }
+    std::expected<void, std::string> save(std::span<const Channel> channels) noexcept override
     {
         ++saves;
-        if (fail) { throw std::runtime_error("storage refused"); }
+        if (fail) { return std::unexpected("storage refused"); }
         kept.assign(channels.begin(), channels.end());
+        return {};
     }
 
     int saves = 0;
     bool fail = false;
     std::vector<Channel> kept;
+};
+
+class RecordingTelemetry final : public Telemetry {
+public:
+    void report(TelemetryLevel level, std::string_view site, std::string_view message) override
+    {
+        notices.push_back({level, std::string(site), std::string(message)});
+    }
+    struct Notice { TelemetryLevel level; std::string site; std::string message; };
+    std::vector<Notice> notices;
 };
 
 struct Fixture {
@@ -102,8 +115,11 @@ struct Fixture {
     MultiplexSharing sharing{1, std::chrono::milliseconds(200)};
     Lineup lineup;
     RecordingPersistence persistence;
-    ScanJob job{use_case, sharing, lineup, persistence, two_carriers(),
-        [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }};
+    RecordingTelemetry telemetry;
+    ScanJob job;
+    explicit Fixture(std::vector<std::shared_ptr<const qvn::domain::Multiplex>> carriers = two_carriers())
+        : job(use_case, sharing, lineup, persistence, telemetry, std::move(carriers),
+            [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }) {}
 
     // Waits for the running scan, which a case bounds by its own timeout.
     ScanStatus ended()
@@ -224,7 +240,7 @@ TEST_CASE("Destroying the job during a scan stops it after its carrier", "[appli
     Fixture fixture;
     Script& script = fixture.script;
     fixture.hold();
-    auto job = std::make_unique<ScanJob>(fixture.use_case, fixture.sharing, fixture.lineup, fixture.persistence, two_carriers(),
+    auto job = std::make_unique<ScanJob>(fixture.use_case, fixture.sharing, fixture.lineup, fixture.persistence, fixture.telemetry, two_carriers(),
         [&script](std::size_t) { return std::make_unique<ScriptedTuner>(script); });
     REQUIRE(job->start().has_value());
     script.tuning.acquire();
@@ -269,11 +285,19 @@ TEST_CASE("Storage failure does not invalidate a successful scan, and interrupti
     REQUIRE(fixture.job.start().has_value());
     CHECK(fixture.ended().outcome == ScanOutcome::completed);
     CHECK(fixture.persistence.saves == 1);
+    REQUIRE(fixture.telemetry.notices.size() == 1);
+    CHECK(fixture.telemetry.notices[0].level == TelemetryLevel::warning);
+    CHECK(fixture.telemetry.notices[0].site == "scan.persistence");
+    CHECK(fixture.telemetry.notices[0].message == "storage refused");
     CHECK(fixture.lineup.services().size() == 2);
     fixture.script.refusal = TunerError::gone;
     REQUIRE(fixture.job.start().has_value());
     CHECK(fixture.ended().outcome == ScanOutcome::interrupted);
     CHECK(fixture.persistence.saves == 1);
+    REQUIRE(fixture.telemetry.notices.size() == 1);
+    CHECK(fixture.telemetry.notices[0].level == TelemetryLevel::warning);
+    CHECK(fixture.telemetry.notices[0].site == "scan.persistence");
+    CHECK(fixture.telemetry.notices[0].message == "storage refused");
     CHECK(fixture.lineup.services().size() == 2);
     fixture.script.refusal.reset();
     fixture.script.silent = true;
@@ -281,4 +305,35 @@ TEST_CASE("Storage failure does not invalidate a successful scan, and interrupti
     CHECK(fixture.ended().outcome == ScanOutcome::nothing_found);
     CHECK(fixture.persistence.saves == 1);
     CHECK(fixture.lineup.services().size() == 2);
+}
+
+TEST_CASE("A resumed scan reports the consumed groups and preserves their service occurrences", "[application][scan][job]")
+{
+    auto carriers = two_carriers();
+    carriers.push_back(std::make_shared<TerrestrialMultiplex>(Frequency::from_hertz(562000000).value(), 8'000'000u, std::nullopt));
+    Fixture fixture(std::move(carriers));
+    fixture.script.gone_at = 546000000;
+    REQUIRE(fixture.job.start().has_value());
+    const auto stopped = fixture.ended();
+    CHECK(stopped.outcome == ScanOutcome::interrupted);
+    CHECK(stopped.asked == 2);
+    CHECK(stopped.total == 3);
+    CHECK(stopped.services == 1);
+    CHECK_FALSE(stopped.resumed_from);
+    REQUIRE(stopped.issues.size() == 1);
+    CHECK(stopped.issues[0].reason == TunerError::gone);
+    CHECK(fixture.persistence.saves == 0);
+
+    fixture.script.gone_at.reset();
+    const auto previous_tunes = fixture.script.tunes.load();
+    REQUIRE(fixture.job.start().has_value());
+    const auto resumed = fixture.ended();
+    CHECK(resumed.outcome == ScanOutcome::completed);
+    CHECK(resumed.resumed_from == 2);
+    CHECK(resumed.asked == 3);
+    CHECK(resumed.total == 3);
+    CHECK(resumed.services == 2);
+    CHECK(fixture.script.tunes == previous_tunes + 1);
+    CHECK(fixture.lineup.services().size() == 2);
+    CHECK(fixture.persistence.saves == 1);
 }

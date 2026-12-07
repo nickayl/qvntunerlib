@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
 #include <tuple>
 
 #include "domain/multiplex.hpp"
@@ -22,6 +23,20 @@ enum class MultiplexDelivery {
     /// @brief ATSC.
     atsc,
 };
+
+/// @brief Gets the stable delivery-system code used by scan status.
+[[nodiscard]] constexpr std::string_view code_of(MultiplexDelivery delivery) noexcept
+{
+    switch (delivery) {
+    case MultiplexDelivery::dvb_t: return "dvb_t";
+    case MultiplexDelivery::dvb_t2: return "dvb_t2";
+    case MultiplexDelivery::dvb_c: return "dvb_c";
+    case MultiplexDelivery::dvb_s: return "dvb_s";
+    case MultiplexDelivery::dvb_s2: return "dvb_s2";
+    case MultiplexDelivery::atsc: return "atsc";
+    }
+    return "unknown";
+}
 
 /// @brief Identifies the exact carrier a tuner locks to for sharing.
 struct MultiplexKey {

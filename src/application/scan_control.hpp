@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <expected>
+#include <optional>
+#include <vector>
+#include "application/tuner.hpp"
 #include <string_view>
 
 namespace qvn::application {
@@ -58,18 +61,30 @@ enum class ScanOutcome {
     return "unknown";
 }
 
+/// @brief A failed carrier group and its last attempted candidate.
+struct ScanIssue {
+    /// @brief The exact candidate that failed.
+    MultiplexKey multiplex;
+    /// @brief The reason it gave no services.
+    TunerError reason;
+};
+
 /// @brief Describes where a scan stands.
 struct ScanStatus {
     /// @brief Whether a scan is running.
     bool running = false;
-    /// @brief The carriers asked so far by the running or last scan.
+    /// @brief The carrier groups consumed so far by the running or last scan.
     std::size_t asked = 0;
-    /// @brief The carriers that scan has to ask.
+    /// @brief The carrier groups that scan has to ask, including discovered groups.
     std::size_t total = 0;
     /// @brief The services it has found.
     std::size_t services = 0;
     /// @brief How the last scan that ended did so.
     ScanOutcome outcome = ScanOutcome::none;
+    /// @brief The count of groups consumed before this resumed attempt, if resumed.
+    std::optional<std::size_t> resumed_from{};
+    /// @brief The issues of consumed groups; unasked groups do not appear here.
+    std::vector<ScanIssue> issues{};
 };
 
 /// @brief Starts scans and says where they stand.

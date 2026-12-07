@@ -11,34 +11,38 @@
 #include "application/multiplex_sharing.hpp"
 #include "application/scan_control.hpp"
 #include "application/scan_use_case.hpp"
+#include "application/telemetry.hpp"
 
 namespace qvn::application {
 
-/// @brief Scans the carriers of a device on a thread of its own and replaces the line-up with what it finds.
+/// @brief Scans carrier groups on a separate thread and retains a checkpoint when interrupted.
 class ScanJob final : public ScanControl {
 public:
-    /// @brief Makes the tuner a scan reads through; called on the scanning thread, and the tuner dies there.
+    /// @brief Makes the tuner on the scanning thread; it is destroyed there.
     using TunerFactory = std::function<std::unique_ptr<Tuner>(std::size_t tuner)>;
 
-    /// @brief Initializes the job.
-    /// @param scan The scan; it outlives this object.
-    /// @param sharing The tuners; a scan reserves one nobody holds. It outlives this object.
-    /// @param lineup The line-up replaced by a scan that completes with at least one service; it outlives this object.
-    /// @param persistence The snapshot storage; it outlives this job.
-    /// @param carriers The carriers asked.
-    /// @param tuners Makes the tuner of an index.
+    /// @brief Makes a scan of explicit carriers, each as a group of one.
     ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
-        std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners);
+        Telemetry& telemetry, std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners);
 
-    /// @brief Stops a running scan after the carrier it is on and waits for it.
+    /// @brief Initializes the grouped scan job; the application roles outlive the job.
+    /// @param scan The scan use case.
+    /// @param sharing The tuner reservation.
+    /// @param lineup The last complete lineup.
+    /// @param persistence The storage of complete scan snapshots.
+    /// @param telemetry The receiver of storage refusals and scan faults.
+    /// @param groups The ordered carrier alternatives.
+    /// @param tuners The tuner factory.
+    ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
+        Telemetry& telemetry, std::vector<CarrierAlternatives> groups, TunerFactory tuners);
+
+    /// @brief Stops a running scan and joins its thread.
     ~ScanJob() override = default;
 
-    /// @brief Starts a scan.
-    /// @return Nothing once it is under way, or why it was not started.
+    /// @brief Starts a new scan, or resumes the next pending group on interruption.
     [[nodiscard]] std::expected<void, ScanStartError> start() override;
 
-    /// @brief Gets where the scan stands.
-    /// @return The status.
+    /// @brief Gets a snapshot of the scan state without waiting for its tuner.
     [[nodiscard]] ScanStatus status() const override;
 
 private:
@@ -48,7 +52,10 @@ private:
     MultiplexSharing& sharing_;
     Lineup& lineup_;
     LineupPersistence& persistence_;
-    std::vector<std::shared_ptr<const domain::Multiplex>> carriers_;
+    Telemetry& telemetry_;
+    const std::vector<CarrierAlternatives> configured_groups_;
+    std::vector<CarrierAlternatives> groups_;
+    ScanCheckpoint checkpoint_;
     TunerFactory tuners_;
     mutable std::mutex mutex_;
     ScanStatus status_;

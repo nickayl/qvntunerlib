@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "application/scan_use_case.hpp"
+#include "application/european_band_plan.hpp"
 
 using namespace qvn::application;
 using qvn::domain::Frequency;
@@ -216,4 +217,179 @@ TEST_CASE("The numbered occurrence retains its own carrier even if another frequ
         REQUIRE(found.numbered.service.carrier);
         CHECK(*found.numbered.service.carrier == expected);
     }
+}
+
+namespace {
+
+std::shared_ptr<const qvn::domain::Multiplex> terrestrial(std::uint64_t hertz, qvn::domain::TerrestrialGeneration generation)
+{
+    return std::make_shared<TerrestrialMultiplex>(Frequency::from_hertz(hertz).value(), 8'000'000u, std::nullopt, generation);
+}
+
+class GenerationTuner final : public Tuner {
+public:
+    explicit GenerationTuner(qvn::domain::TerrestrialGeneration accepted) : accepted_(accepted) {}
+
+    std::expected<void, TunerError> tune(const qvn::domain::Multiplex& mux) override
+    {
+        const auto identity = MultiplexKeyReader().read(mux);
+        asked.push_back(identity);
+        frequency_ = mux.frequency().hertz();
+        if (unplug_at == frequency_) { return std::unexpected(TunerError::gone); }
+        if (on_tune) { on_tune(); }
+        const auto generation = dynamic_cast<const TerrestrialMultiplex&>(mux).generation();
+        return generation == accepted_ ? std::expected<void, TunerError>{} : std::unexpected(TunerError::no_signal);
+    }
+
+    std::expected<std::vector<ScannedService>, TunerError> read_services() override
+    {
+        auto scanned = service(static_cast<std::uint16_t>(frequency_ / 1'000'000), 1, 1);
+        return std::vector{scanned};
+    }
+
+    std::vector<MultiplexKey> asked;
+    std::optional<std::uint64_t> unplug_at;
+    std::function<void()> on_tune;
+
+private:
+    qvn::domain::TerrestrialGeneration accepted_;
+    std::uint64_t frequency_ = 0;
+};
+
+class DiscoveringTuner final : public Tuner, public CarrierDiscovery {
+public:
+    std::expected<void, TunerError> tune(const qvn::domain::Multiplex& mux) override
+    {
+        asked.push_back(MultiplexKeyReader().read(mux));
+        current = terrestrial(mux.frequency().hertz(), qvn::domain::TerrestrialGeneration::second);
+        return {};
+    }
+
+    std::expected<std::vector<ScannedService>, TunerError> read_services() override
+    {
+        return std::vector{service(static_cast<std::uint16_t>(current->frequency().hertz() / 1'000'000), 1, 1)};
+    }
+    std::shared_ptr<const qvn::domain::Multiplex> actual_carrier() const override { return current; }
+    std::vector<std::shared_ptr<const qvn::domain::Multiplex>> discovered_carriers() const override
+    {
+        return asked.size() == 1 ? discoveries : std::vector<std::shared_ptr<const qvn::domain::Multiplex>>{};
+    }
+
+    std::vector<MultiplexKey> asked;
+    std::vector<std::shared_ptr<const qvn::domain::Multiplex>> discoveries;
+
+private:
+    std::shared_ptr<const qvn::domain::Multiplex> current;
+};
+
+} // namespace
+
+TEST_CASE("A band scan asks its 36 groups once and only tries the second generation after a failed lock", "[application][scan][band]")
+{
+    using qvn::domain::TerrestrialGeneration;
+    ChannelNumbering numbering;
+    ScanUseCase scanner(numbering, [] {});
+    for (const auto generation : {TerrestrialGeneration::first, TerrestrialGeneration::second}) {
+        auto groups = EuropeanBandPlan().groups();
+        ScanCheckpoint checkpoint;
+        GenerationTuner tuner(generation);
+        std::vector<ScanProgress> progress;
+        const auto report = scanner.scan_groups(tuner, groups, checkpoint, [&](const ScanProgress& step) { progress.push_back(step); });
+        CHECK_FALSE(report.interrupted);
+        CHECK(report.skipped.empty());
+        CHECK(report.services.size() == 36);
+        CHECK(tuner.asked.size() == (generation == TerrestrialGeneration::first ? 36 : 72));
+        REQUIRE(progress.size() == 36);
+        for (std::size_t at = 0; at < progress.size(); ++at) {
+            CHECK(progress[at].asked == at + 1);
+            CHECK(progress[at].total == 36);
+        }
+    }
+}
+
+TEST_CASE("A cancelled fallback leaves its group pending and an unplug consumes only its own group", "[application][scan][band]")
+{
+    using qvn::domain::TerrestrialGeneration;
+    ChannelNumbering numbering;
+    ScanUseCase scanner(numbering, [] {});
+    auto groups = EuropeanBandPlan().groups();
+    ScanCheckpoint partial;
+    GenerationTuner tuner(TerrestrialGeneration::second);
+    bool stop = false;
+    tuner.on_tune = [&] { stop = true; };
+    const auto cancelled = scanner.scan_groups(tuner, groups, partial, {}, [&] { return stop; });
+    CHECK(cancelled.interrupted);
+    CHECK(tuner.asked.size() == 1);
+    CHECK(partial.next_group == 0);
+
+    stop = false;
+    tuner.on_tune = {};
+    tuner.unplug_at = 184500000;
+    const auto lost = scanner.scan_groups(tuner, groups, partial, {});
+    CHECK(lost.interrupted);
+    CHECK(partial.next_group == 2);
+    REQUIRE(lost.services.size() == 1);
+    REQUIRE(partial.issues.size() == 1);
+    CHECK(partial.issues[0].reason == TunerError::gone);
+
+    tuner.unplug_at.reset();
+    const auto before = tuner.asked.size();
+    const auto resumed = scanner.scan_groups(tuner, groups, partial, {});
+    REQUIRE(tuner.asked.size() > before);
+    CHECK(tuner.asked[before].frequency.hertz() == 191500000);
+    CHECK_FALSE(resumed.interrupted);
+    CHECK(resumed.services.size() == 35);
+    CHECK(partial.next_group == 36);
+}
+
+TEST_CASE("A discovery-capable tuner extends the plan once per exact carrier and records the actual lock", "[application][scan][band]")
+{
+    using qvn::domain::TerrestrialGeneration;
+    ChannelNumbering numbering;
+    ScanUseCase scanner(numbering, [] {});
+    auto first = terrestrial(546000000, TerrestrialGeneration::first);
+    auto actual = terrestrial(546000000, TerrestrialGeneration::second);
+    auto outside = terrestrial(698000000, TerrestrialGeneration::second);
+    std::vector<CarrierAlternatives> groups{CarrierAlternatives(first, {actual})};
+    DiscoveringTuner tuner;
+    tuner.discoveries = {first, actual, nullptr, outside, outside};
+    ScanCheckpoint checkpoint;
+    std::vector<ScanProgress> steps;
+    const auto report = scanner.scan_groups(tuner, groups, checkpoint, [&](const ScanProgress& step) { steps.push_back(step); });
+    REQUIRE(report.services.size() == 2);
+    REQUIRE(tuner.asked.size() == 2);
+    CHECK(tuner.asked[0].delivery == MultiplexDelivery::dvb_t);
+    CHECK(tuner.asked[1].frequency.hertz() == 698000000);
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].total == 2);
+    CHECK(steps[1].asked == 2);
+    CHECK(report.services[0].multiplex.delivery == MultiplexDelivery::dvb_t2);
+    CHECK(groups.size() == 2);
+}
+
+TEST_CASE("The discovered carrier budget is hard even when a network advertises ten thousand new candidates", "[application][scan][band]")
+{
+    using qvn::domain::TerrestrialGeneration;
+    ChannelNumbering numbering;
+    ScanUseCase scanner(numbering, [] {});
+    std::vector<CarrierAlternatives> groups{CarrierAlternatives(terrestrial(546000000, TerrestrialGeneration::first))};
+    DiscoveringTuner tuner;
+    for (unsigned at = 0; at < 10000; ++at) {
+        tuner.discoveries.push_back(terrestrial(600000000 + at * 1000, TerrestrialGeneration::second));
+    }
+    ScanCheckpoint checkpoint;
+    const auto report = scanner.scan_groups(tuner, groups, checkpoint, {});
+    CHECK(report.discovery_truncated);
+    CHECK(checkpoint.discovery_limited);
+    CHECK(groups.size() == ScanUseCase::max_discovered_groups + 1);
+    CHECK(checkpoint.next_group == groups.size());
+    const auto done = scanner.scan_groups(tuner, groups, checkpoint, {});
+    CHECK_FALSE(done.discovery_truncated);
+}
+
+TEST_CASE("A numbered service without a carrier is a checked refusal, not an exception", "[application][scan]")
+{
+    const auto missing = received_service(NumberedService{service(10, 1, 1), 1});
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error() == ReceivedServiceError::missing_carrier);
 }
