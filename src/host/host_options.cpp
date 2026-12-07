@@ -1,7 +1,9 @@
 #include "host/host_options.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <optional>
 #include <set>
@@ -45,8 +47,19 @@ template <typename Number>
     return false;
 }
 
+constexpr std::array<std::string_view, 12> value_options{
+    "--carrier", "--emulate", "--backend", "--device", "--listen", "--port", "--api-port", "--guide-seconds",
+    "--device-id", "--name", "--child", "--data"};
+constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discovery", "--verbose", "--no-verbose"};
+
+[[nodiscard]] bool known_option(std::string_view value)
+{
+    return std::ranges::find(value_options, value) != value_options.end()
+        || std::ranges::find(switches, value) != switches.end() || value == "--config";
+}
+
 [[nodiscard]] std::expected<void, std::string> apply(HostOptions& options, bool& named_backend,
-    std::span<const std::string_view> arguments)
+    std::span<const std::string_view> arguments, bool literal_values = false)
 {
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const std::string_view option = arguments[at];
@@ -58,18 +71,27 @@ template <typename Number>
             options.verbose = option == "--verbose";
             continue;
         }
-        if (option != "--carrier" && option != "--emulate" && option != "--backend" && option != "--device" && option != "--listen" && option != "--port" && option != "--api-port" && option != "--guide-seconds"
-            && option != "--device-id"
-            && option != "--name") {
+        if (std::ranges::find(value_options, option) == value_options.end()) {
             return std::unexpected("unknown option: " + std::string(option));
         }
-        if (at + 1 == arguments.size() || arguments[at + 1].starts_with("--")) {
+        if (at + 1 == arguments.size() || (!literal_values && known_option(arguments[at + 1]))) {
             return std::unexpected("missing value of " + std::string(option));
         }
 
         const std::string_view value = arguments[++at];
         const std::string refused = "not a value of " + std::string(option) + ": " + std::string(value);
-        if (option == "--carrier") {
+        if (option == "--child") {
+            const auto parent = whole<std::uint32_t>(value);
+            if (!parent || *parent == 0) {
+                return std::unexpected(refused);
+            }
+            options.parent = *parent;
+        } else if (option == "--data") {
+            if (value.empty()) {
+                return std::unexpected(refused);
+            }
+            options.data = value;
+        } else if (option == "--carrier") {
             const auto hertz = whole<std::uint64_t>(value);
             const auto frequency = hertz ? domain::Frequency::from_hertz(*hertz) : std::unexpected(domain::ValueError::below_range);
             if (!frequency) {
@@ -102,13 +124,13 @@ template <typename Number>
             options.listen = value;
         } else if (option == "--port") {
             const auto port = whole<std::uint16_t>(value);
-            if (!port || *port == 0) {
+            if (!port) {
                 return std::unexpected(refused);
             }
             options.port = *port;
         } else if (option == "--api-port") {
             const auto port = whole<std::uint16_t>(value);
-            if (!port || *port == 0) {
+            if (!port) {
                 return std::unexpected(refused);
             }
             options.api_port = *port;
@@ -142,7 +164,7 @@ template <typename Number>
     if (!options.emulate.empty() && !options.carriers.empty()) {
         return std::unexpected("--emulate takes the place of --carrier");
     }
-    if (options.emulate.empty() && options.carriers.empty()) {
+    if (options.parent == 0 && options.emulate.empty() && options.carriers.empty()) {
         return std::unexpected("no carrier to scan");
     }
     if (!options.emulate.empty() && named_backend) {
@@ -154,7 +176,16 @@ template <typename Number>
         // The recording is one multiplex: a nominal carrier names it.
         options.carriers.push_back(*domain::Frequency::from_hertz(emulated_carrier_hertz));
     }
-    if (options.port == options.api_port) {
+    if (options.parent != 0) {
+        options.listen = "127.0.0.1";
+        options.discovery = false;
+        options.port = 0;
+        options.api_port = 0;
+    } else if (options.port == 0) {
+        return std::unexpected("not a value of --port: 0");
+    } else if (options.api_port == 0) {
+        return std::unexpected("not a value of --api-port: 0");
+    } else if (options.port == options.api_port) {
         return std::unexpected("--port and --api-port name one port");
     }
     return options;
@@ -215,11 +246,12 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
         } else {
             tokens = {option, value};
         }
-        if (const auto parsed = apply(options, named_backend, tokens); !parsed) {
+        if (const auto parsed = apply(options, named_backend, tokens, true); !parsed) {
             return std::unexpected(prefix + parsed.error());
         }
     }
 
+    // Validate source overrides before applying them to file values.
     HostOptions command;
     bool command_backend = false;
     if (const auto parsed = apply(command, command_backend, arguments); !parsed) {
@@ -249,7 +281,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read_with_file(std::s
             if (file) {
                 return std::unexpected("duplicate --config");
             }
-            if (at + 1 == arguments.size() || arguments[at + 1].empty() || arguments[at + 1].starts_with("--")) {
+            if (at + 1 == arguments.size() || arguments[at + 1].empty() || known_option(arguments[at + 1])) {
                 return std::unexpected("missing value of --config");
             }
             file = arguments[++at];
@@ -257,6 +289,10 @@ std::expected<HostOptions, std::string> HostOptionsReader::read_with_file(std::s
     }
     if (!file) {
         return read(command);
+    }
+    std::error_code file_error;
+    if (!std::filesystem::is_regular_file(*file, file_error)) {
+        return std::unexpected("--config is not a readable regular file: " + *file);
     }
     std::ifstream input(*file, std::ios::binary);
     if (!input) {

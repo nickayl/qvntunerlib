@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -180,4 +181,38 @@ TEST_CASE("Malformed configuration is refused by line even if overridden", "[hos
     CHECK_THAT(HostOptionsReader().read(command, "port=6100\nport=6101").error(), ContainsSubstring("duplicate key: port"));
     CHECK_THAT(HostOptionsReader().read(command, std::string(65537, 'x')).error(), ContainsSubstring("65536"));
     CHECK(HostOptionsReader().read(command, std::string("#") + std::string(65535, 'x')).has_value());
+}
+
+TEST_CASE("Configuration literals beginning with dashes are not options", "[host][options]")
+{
+    CHECK(read({"--carrier", "546000000", "--name", "--x", "--device", "--device123"})->name == "--x");
+    const auto literal = HostOptionsReader().read({}, "carrier=546000000\nname=--verbose\ndevice=--x\n");
+    REQUIRE(literal.has_value());
+    CHECK(literal->name == "--verbose");
+    CHECK(literal->device == "--x");
+    CHECK_FALSE(literal->verbose);
+    const char nul_line[] = "carrier=546000000\nname=X\0Y";
+    CHECK_THAT(HostOptionsReader().read({}, std::string_view(nul_line, sizeof(nul_line) - 1)).error(), ContainsSubstring("--config line 2"));
+    const std::vector<std::string_view> doubled{"--config", "a", "--config", "b"};
+    CHECK_THAT(HostOptionsReader().read_with_file(doubled).error(), ContainsSubstring("duplicate --config"));
+    const std::string folder = std::filesystem::temp_directory_path().string();
+    const std::vector<std::string_view> directory{"--config", folder};
+    CHECK_THAT(HostOptionsReader().read_with_file(directory).error(), ContainsSubstring("regular file"));
+}
+
+TEST_CASE("A child cannot expose its ports or turn on discovery", "[host][options]")
+{
+    const auto options = read({"--child", "1234", "--listen", "0.0.0.0", "--port", "5004", "--api-port", "5004", "--discovery", "--data", "data folder"});
+    REQUIRE(options.has_value());
+    CHECK(options->parent == 1234);
+    CHECK(options->data == "data folder");
+    CHECK(options->listen == "127.0.0.1");
+    CHECK(options->port == 0);
+    CHECK(options->api_port == 0);
+    CHECK_FALSE(options->discovery);
+    CHECK(options->carriers.empty());
+    for (const std::string_view malformed : {"0", "-1", "4294967296", "1a", ""}) {
+        CHECK_THAT(read({"--child", malformed}).error(), ContainsSubstring("--child"));
+    }
+    CHECK(read({"--child", "1234", "--port", "0", "--api-port", "0"}).has_value());
 }

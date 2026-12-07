@@ -12,8 +12,12 @@
 
 namespace qvn::host {
 
-/// @brief Holds what the command line asked of the host.
+/// @brief Holds the effective configuration of the host.
 struct HostOptions {
+    /// @brief The parent process to watch, or zero for standalone mode.
+    std::uint32_t parent = 0;
+    /// @brief The directory for persistent host data; empty for none.
+    std::string data;
     /// @brief A recording that stands for the tuner; empty to use a real one.
     std::string emulate;
     /// @brief The way of receiving, by the name the catalogue holds it under.
@@ -45,13 +49,13 @@ class HostOptionsReader final {
 public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
-        "usage: qvntuner (--carrier <hertz>... | --emulate <file.ts>) [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
+        "usage: qvntuner [--child <parent-pid>] [--data <folder>] [--carrier <hertz>... | --emulate <file.ts>] [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
         "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.
-    /// @return The options, or a sentence naming the first argument refused. A carrier or a recording is required, not both, and the two ports differ.
+    /// @return Effective options or a named refusal. Standalone mode requires a carrier or recording and distinct nonzero ports.
     [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
 
     /// @brief Reads arguments and the optional file named by --config.
