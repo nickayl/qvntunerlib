@@ -11,6 +11,10 @@ endif()
 
 add_executable(qvntuner main.cpp)
 target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::tsduck qvn::delivery)
+if(MSVC)
+    # getenv is only read before any thread is started.
+    target_compile_definitions(qvntuner PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 qvn_target_warnings(qvntuner)
 if(WIN32)
     add_custom_command(TARGET qvntuner POST_BUILD

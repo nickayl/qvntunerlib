@@ -1,6 +1,7 @@
 #include "application/scan_use_case.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace qvn::application {
@@ -11,16 +12,21 @@ ScanUseCase::ScanUseCase(const ChannelNumbering& numbering, std::function<void()
 }
 
 ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* const> carriers,
-    const std::function<void(const ScanProgress&)>& on_progress) const
+    const std::function<void(const ScanProgress&)>& on_progress, const std::function<bool()>& stop) const
 {
     ScanReport report;
+    std::optional<TunerError> stopped_by;
     std::vector<ScannedService> found;
     std::vector<MultiplexKey> carried_by;
     for (std::size_t asked = 0; asked < carriers.size(); ++asked) {
         const domain::Multiplex& carrier = *carriers[asked];
         const MultiplexKey key = MultiplexKeyReader().read(carrier);
-        if (report.interrupted) {
-            report.skipped.push_back(SkippedCarrier{key, TunerError::gone});
+        if (!stopped_by && stop && stop()) {
+            stopped_by = TunerError::busy;
+            report.interrupted = true;
+        }
+        if (stopped_by) {
+            report.skipped.push_back(SkippedCarrier{key, *stopped_by});
             continue;
         }
 
@@ -29,7 +35,10 @@ ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* co
             carried_by.insert(carried_by.end(), services->size(), key);
         } else {
             report.skipped.push_back(SkippedCarrier{key, services.error()});
-            report.interrupted = services.error() == TunerError::gone;
+            if (services.error() == TunerError::gone) {
+                stopped_by = TunerError::gone;
+                report.interrupted = true;
+            }
         }
 
         if (on_progress) {

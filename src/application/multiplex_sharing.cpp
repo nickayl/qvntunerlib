@@ -17,7 +17,7 @@ std::expected<std::shared_ptr<TunerShare>, LeaseError> MultiplexSharing::take(co
     const std::scoped_lock lock(mutex_);
     auto slot = std::ranges::find_if(slots_, [&](const Slot& candidate) { return candidate.multiplex == multiplex; });
     if (slot == slots_.end()) {
-        slot = std::ranges::find_if(slots_, [](const Slot& candidate) { return !candidate.multiplex.has_value(); });
+        slot = std::ranges::find_if(slots_, [](const Slot& candidate) { return !candidate.multiplex.has_value() && !candidate.reserved; });
     }
     if (slot == slots_.end() && recording) {
         // A recording takes a tuner only viewers hold.
@@ -36,8 +36,23 @@ std::expected<std::shared_ptr<TunerShare>, LeaseError> MultiplexSharing::take(co
     }
 
     slot->multiplex = multiplex;
+    slot->reserved = false;
     auto share = std::make_shared<TunerShare>(static_cast<std::size_t>(slot - slots_.begin()));
     slot->holders.push_back(Holder{share, recording});
+    return share;
+}
+
+std::expected<std::shared_ptr<TunerShare>, LeaseError> MultiplexSharing::take_whole()
+{
+    const std::scoped_lock lock(mutex_);
+    const auto slot = std::ranges::find_if(slots_, [](const Slot& candidate) { return !candidate.multiplex && !candidate.reserved; });
+    if (slot == slots_.end()) {
+        return std::unexpected(LeaseError::tuner_busy);
+    }
+
+    slot->reserved = true;
+    auto share = std::make_shared<TunerShare>(static_cast<std::size_t>(slot - slots_.begin()));
+    slot->holders.push_back(Holder{share, false});
     return share;
 }
 
@@ -53,6 +68,7 @@ void MultiplexSharing::release(const TunerShare& share) noexcept
     slot.holders.erase(removed.begin(), removed.end());
     if (slot.holders.empty()) {
         slot.multiplex.reset();
+        slot.reserved = false;
     }
 }
 

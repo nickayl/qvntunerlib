@@ -35,9 +35,6 @@ public:
     /// @return The document, in UTF-8: each service under its number, named as announced or by its
     /// identifiers when it announces no name, and streamed from `/auto/v<number>`.
     [[nodiscard]] std::string lineup(const DeviceIdentity& device, std::span<const application::NumberedService> services) const;
-
-private:
-    [[nodiscard]] std::string quoted(std::string_view text) const;
 };
 
 } // namespace qvn::delivery

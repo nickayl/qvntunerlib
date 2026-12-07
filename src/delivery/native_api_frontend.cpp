@@ -1,12 +1,33 @@
 #include "delivery/native_api_frontend.hpp"
 
-#include <string>
+#include <format>
 #include <utility>
+
+#include "delivery/json_text.hpp"
 
 namespace qvn::delivery {
 
-NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), guide_(guide)
+namespace {
+
+constexpr const char* json = "application/json";
+constexpr std::string_view bearer = "Bearer ";
+
+std::string described(const application::ScanStatus& status)
+{
+    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}"}})", status.running, status.asked,
+        status.total, status.services, application::code_of(status.outcome));
+}
+
+std::string refused(std::string_view code)
+{
+    return std::format(R"({{"code":"{}"}})", code);
+}
+
+} // namespace
+
+NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup,
+    application::ScanControl& scans, std::string token, std::shared_ptr<spdlog::logger> logger)
+    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), token_(std::move(token))
 {
 }
 
@@ -24,8 +45,55 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.set_content(document, "application/xml; charset=utf-8");
     });
     server.Get("/api/v1/health", [](const httplib::Request&, httplib::Response& response) {
-        response.set_content(R"({"status":"ok","api":1})", "application/json");
+        response.set_content(R"({"status":"ok","api":1})", json);
     });
+    server.Get("/api/v1/lineup", [this](const httplib::Request&, httplib::Response& response) {
+        std::string document = "[";
+        for (const application::NumberedService& listed : lineup_.services()) {
+            if (document.size() > 1) {
+                document += ',';
+            }
+            document += std::format(R"({{"number":{},"name":{},"originalNetwork":{},"transportStream":{},"service":{}}})",
+                listed.number, JsonText().quoted(listed.service.name), listed.service.original_network,
+                listed.service.transport_stream, listed.service.service.value());
+        }
+        document += ']';
+        response.set_content(document, json);
+    });
+    server.Get("/api/v1/scan", [this](const httplib::Request&, httplib::Response& response) {
+        response.set_content(described(scans_.status()), json);
+    });
+    server.Post("/api/v1/scan", [this](const httplib::Request& request, httplib::Response& response) {
+        if (!carries_token(request)) {
+            log().warn("A scan was asked without the token and refused.");
+            response.status = token_.empty() ? httplib::StatusCode::Forbidden_403 : httplib::StatusCode::Unauthorized_401;
+            response.set_content(refused(token_.empty() ? "scan.disabled" : "token.invalid"), json);
+            return;
+        }
+        if (const auto started = scans_.start(); !started) {
+            log().info("A scan was not started: {}.", application::code_of(started.error()));
+            response.status = httplib::StatusCode::Conflict_409;
+            response.set_content(refused(application::code_of(started.error())), json);
+            return;
+        }
+        log().info("A scan was started.");
+        response.status = httplib::StatusCode::Accepted_202;
+        response.set_content(described(scans_.status()), json);
+    });
+}
+
+bool NativeApiFrontend::carries_token(const httplib::Request& request) const
+{
+    const std::string sent = request.get_header_value("Authorization");
+    if (token_.empty() || sent.size() != bearer.size() + token_.size() || !sent.starts_with(bearer)) {
+        return false;
+    }
+    // Every character is compared, so the time taken says nothing of where they differ.
+    unsigned difference = 0;
+    for (std::size_t at = 0; at < token_.size(); ++at) {
+        difference |= static_cast<unsigned>(sent[bearer.size() + at] ^ token_[at]);
+    }
+    return difference == 0;
 }
 
 } // namespace qvn::delivery

@@ -81,6 +81,10 @@ struct TunerShare {
     std::atomic<bool> revoked{false};
 };
 
+/// @brief Marks a lease taken to scan: a whole tuner with no multiplex; a recording may take it.
+struct ScanClaim {
+};
+
 class MultiplexSharing;
 
 /// @brief Holds one share of a tuner until it is destroyed.
@@ -147,6 +151,17 @@ public:
     /// @return The multiplex, or none while the tuner is free.
     [[nodiscard]] std::optional<MultiplexKey> locked_to(std::size_t tuner) const;
 
+    /// @brief Takes a tuner nobody holds, for a scan that tunes it as it likes.
+    /// @return The lease, or <see cref="LeaseError::tuner_busy"/> when every tuner is held.
+    [[nodiscard]] std::expected<Lease<ScanClaim>, LeaseError> reserve()
+    {
+        auto share = take_whole();
+        if (!share) {
+            return std::unexpected(share.error());
+        }
+        return Lease<ScanClaim>(*this, std::move(*share));
+    }
+
 private:
     template <typename Claim>
     friend class Lease;
@@ -159,10 +174,12 @@ private:
     struct Slot {
         std::optional<MultiplexKey> multiplex;
         std::vector<Holder> holders;
+        bool reserved = false;
     };
 
     std::expected<std::shared_ptr<TunerShare>, LeaseError> take(const MultiplexKey& multiplex, bool recording);
 
+    std::expected<std::shared_ptr<TunerShare>, LeaseError> take_whole();
     void release(const TunerShare& share) noexcept;
 
     mutable std::mutex mutex_;

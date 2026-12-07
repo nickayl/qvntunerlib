@@ -1,0 +1,89 @@
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <string_view>
+
+namespace qvn::application {
+
+/// @brief Names why a scan was not started.
+enum class ScanStartError {
+    /// @brief A scan is already running.
+    already_running,
+    /// @brief Every tuner is held by a viewer or a recording.
+    tuner_busy,
+};
+
+/// @brief Gets the stable code of a refusal to scan.
+/// @param error The refusal.
+/// @return The code.
+[[nodiscard]] constexpr std::string_view code_of(ScanStartError error) noexcept
+{
+    switch (error) {
+    case ScanStartError::already_running:
+        return "scan.already_running";
+    case ScanStartError::tuner_busy:
+        return "tuner.busy";
+    }
+    return "scan.unknown";
+}
+
+/// @brief Names how the last scan ended.
+enum class ScanOutcome {
+    /// @brief No scan has ended since the process started.
+    none,
+    /// @brief The line-up was replaced with what the scan found.
+    completed,
+    /// @brief The tuner left or was taken; the line-up was kept.
+    interrupted,
+    /// @brief No service was found; the line-up was kept.
+    nothing_found,
+};
+
+/// @brief Gets the stable code of an outcome.
+/// @param outcome The outcome.
+/// @return The code.
+[[nodiscard]] constexpr std::string_view code_of(ScanOutcome outcome) noexcept
+{
+    switch (outcome) {
+    case ScanOutcome::none:
+        return "none";
+    case ScanOutcome::completed:
+        return "completed";
+    case ScanOutcome::interrupted:
+        return "interrupted";
+    case ScanOutcome::nothing_found:
+        return "nothing_found";
+    }
+    return "unknown";
+}
+
+/// @brief Describes where a scan stands.
+struct ScanStatus {
+    /// @brief Whether a scan is running.
+    bool running = false;
+    /// @brief The carriers asked so far by the running or last scan.
+    std::size_t asked = 0;
+    /// @brief The carriers that scan has to ask.
+    std::size_t total = 0;
+    /// @brief The services it has found.
+    std::size_t services = 0;
+    /// @brief How the last scan that ended did so.
+    ScanOutcome outcome = ScanOutcome::none;
+};
+
+/// @brief Starts scans and says where they stand.
+class ScanControl {
+public:
+    virtual ~ScanControl() = default;
+
+    /// @brief Starts a scan that runs on its own.
+    /// @return Nothing once the scan is under way, or why it was not started.
+    [[nodiscard]] virtual std::expected<void, ScanStartError> start() = 0;
+
+    /// @brief Gets where the scan stands.
+    /// @return The status, read at once.
+    [[nodiscard]] virtual ScanStatus status() const = 0;
+};
+
+} // namespace qvn::application

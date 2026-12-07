@@ -7,6 +7,7 @@ add_library(qvn_application STATIC
     lineup_guide.cpp
     multiplex_sharing.cpp
     packet_fan_out.cpp
+    scan_job.cpp
     scan_use_case.cpp
     tuned_channel_streams.cpp)
 add_library(qvn::application ALIAS qvn_application)

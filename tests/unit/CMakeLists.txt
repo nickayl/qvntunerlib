@@ -20,6 +20,7 @@ add_executable(qvn_unit_tests
     packet_fan_out_tests.cpp
     multiplex_tests.cpp
     plp_tests.cpp
+    scan_job_tests.cpp
     scan_use_case_tests.cpp
     tuned_channel_streams_tests.cpp)
 target_link_libraries(qvn_unit_tests PRIVATE qvn::host_options qvn::delivery qvn::application qvn::domain Catch2::Catch2WithMain)

@@ -4,6 +4,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -16,6 +18,7 @@
 
 #include "adapters/tsduck/tsduck_reception.hpp"
 #include "application/lineup_guide.hpp"
+#include "application/scan_job.hpp"
 #include "delivery/native_api_frontend.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "application/lineup_assembler.hpp"
@@ -33,6 +36,7 @@ constexpr std::chrono::seconds busy_wait{4};
 constexpr std::uint32_t terrestrial_bandwidth_hertz = 8'000'000;
 constexpr std::size_t viewer_backlog_bytes = 8 * 1024 * 1024;
 constexpr std::size_t most_guide_events = 200000;
+constexpr std::size_t shortest_token = 16;
 
 volatile std::sig_atomic_t stop_asked = 0;
 
@@ -98,6 +102,18 @@ void listen_for_guide(const host::HostOptions& options, const application::Lineu
     }
 }
 
+// The secret that lets a request start a scan; too short a one is not used.
+std::string token_from_environment(spdlog::logger& log)
+{
+    const char* const value = std::getenv("QVNTUNER_TOKEN");
+    const std::string token = value == nullptr ? std::string() : std::string(value);
+    if (!token.empty() && token.size() < shortest_token) {
+        log.warn("QVNTUNER_TOKEN is shorter than {} characters and is not used.", shortest_token);
+        return {};
+    }
+    return token;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -134,7 +150,12 @@ int main(int argc, char* argv[])
     adapters::TsduckReception reception({options->device}, lock_wait, events);
     listen_for_guide(*options, lineup, carriers, reception, events, *log);
     const application::LineupGuide guide(lineup, events);
-    delivery::NativeApiFrontend api(guide, log);
+    const application::ChannelNumbering numbering;
+    const application::ScanUseCase rescan(numbering, [] { std::this_thread::sleep_for(busy_wait); });
+    application::ScanJob scans(rescan, sharing, lineup, carriers, [device = options->device](std::size_t) {
+        return std::make_unique<adapters::TsduckTuner>(device, lock_wait);
+    });
+    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), log);
     if (const auto api_port = api.start(options->listen, options->api_port); !api_port) {
         log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;
