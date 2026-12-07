@@ -1,4 +1,5 @@
 #include "delivery/satip_frontend.hpp"
+#include "adapters/satip/live555_environment.hpp"
 #include "delivery/satip_tuning.hpp"
 #include "delivery/udp_socket.hpp"
 
@@ -13,6 +14,7 @@
 #include <limits>
 #include <memory>
 #include <string_view>
+#include <spdlog/spdlog.h>
 
 namespace qvn::delivery {
 namespace {
@@ -83,7 +85,7 @@ private:
 class TransportSubsession final : public OnDemandServerMediaSubsession {
 public:
     TransportSubsession(UsageEnvironment& environment, application::MultiplexView view, SatIpPids pids,
-        const application::SignalBoard& signal)
+        const application::SignalReadings& signal)
         : OnDemandServerMediaSubsession(environment, False), view_(std::move(view)), pids_(std::move(pids)), signal_(signal) {}
     ~TransportSubsession() override { cancel_announcement(); }
 
@@ -154,7 +156,7 @@ private:
         const auto strength = reading ? scale(reading->strength, 255) : 0u;
         const auto quality = reading ? scale(reading->quality, 15) : 0u;
         const auto text = std::format("ver=1.2;tuner={},{},{},{},", view_.tuner + 1, strength, !reading || reading->locked ? 1 : 0, quality);
-        // LIVE555's APP helper truncates four-character names; use its RTCP socket for the exact SES1 packet.
+        // LIVE555 truncates APP names; SES1 needs all four bytes.
         if (!sink || !rtcp->RTCPgs()) {
             return;
         }
@@ -172,7 +174,7 @@ private:
 
     application::MultiplexView view_;
     SatIpPids pids_;
-    const application::SignalBoard& signal_;
+    const application::SignalReadings& signal_;
     TaskToken announcement_ = nullptr;
     void* token_ = nullptr;
 };
@@ -219,15 +221,16 @@ private:
 
 struct SessionState {
     application::MultiplexStreams& streams;
-    const application::SignalBoard& signal;
+    const application::SignalReadings& signal;
+    spdlog::logger& logger;
     unsigned sessions = 0;
 };
 
 class SatIpServer final : public RTSPServer {
 public:
     SatIpServer(UsageEnvironment& environment, int socket, Port port, application::MultiplexStreams& streams,
-        const application::SignalBoard& signal)
-        : RTSPServer(environment, socket, -1, port, nullptr, 30), state_(std::make_shared<SessionState>(SessionState{streams, signal}))
+        const application::SignalReadings& signal, spdlog::logger& logger)
+        : RTSPServer(environment, socket, -1, port, nullptr, 30), state_(std::make_shared<SessionState>(SessionState{streams, signal, logger}))
     {
         disableStreamingRTPOverTCP();
     }
@@ -286,8 +289,14 @@ private:
                 setRTSPResponse(connection, "400 Bad Request");
                 return;
             }
-            auto view = state_->streams.open_multiplex(*tuning->multiplex);
+            std::expected<application::MultiplexView, application::ChannelOpenError> view = std::unexpected(application::ChannelOpenError::failed);
+            try {
+                view = state_->streams.open_multiplex(*tuning->multiplex);
+            } catch (...) {
+                SPDLOG_LOGGER_ERROR(&state_->logger, "SAT>IP viewer creation failed.");
+            }
             if (!view) {
+                SPDLOG_LOGGER_DEBUG(&state_->logger, "SAT>IP viewer refused: {}.", application::code_of(view.error()));
                 setRTSPResponse(connection, view.error() == application::ChannelOpenError::tuner_busy
                     ? "503 Service Unavailable" : "404 Not Found");
                 return;
@@ -352,35 +361,30 @@ private:
 
 class SatIpFrontend::Runtime final {
 public:
-    Runtime(application::MultiplexStreams& streams, const application::SignalBoard& signal)
-        : streams_(streams), signal_(signal), scheduler_(BasicTaskScheduler::createNew()),
-          environment_(BasicUsageEnvironment::createNew(*scheduler_)) {}
+    Runtime(application::MultiplexStreams& streams, const application::SignalReadings& signal, spdlog::logger& logger)
+        : streams_(streams), signal_(signal), logger_(logger) {}
     ~Runtime()
     {
         worker_.request_stop();
         if (worker_.joinable()) {
             worker_.join();
         }
-        if (server_) {
-            Medium::close(server_);
-        }
-        environment_->reclaim();
-        delete scheduler_;
+        // Join the scheduler before closing its media.
     }
 
     std::optional<std::uint16_t> start(const std::string& host, std::uint16_t requested)
     {
         Port port(requested);
-        const int socket = bind_socket(*environment_, host, port);
+        const int socket = bind_socket(runtime_.environment(), host, port);
         if (socket < 0) {
             return std::nullopt;
         }
-        server_ = new SatIpServer(*environment_, socket, port, streams_, signal_);
+        server_.reset(new SatIpServer(runtime_.environment(), socket, port, streams_, signal_, logger_));
         worker_ = std::jthread([this](std::stop_token stop) {
             while (!stop.stop_requested()) {
                 EventLoopWatchVariable watch{0};
-                scheduler_->scheduleDelayedTask(10'000, [](void* data) { *static_cast<EventLoopWatchVariable*>(data) = 1; }, &watch);
-                scheduler_->doEventLoop(&watch);
+                runtime_.scheduler().scheduleDelayedTask(10'000, [](void* data) { *static_cast<EventLoopWatchVariable*>(data) = 1; }, &watch);
+                runtime_.scheduler().doEventLoop(&watch);
             }
         });
         return ntohs(port.num());
@@ -389,21 +393,21 @@ public:
 private:
     UdpSocket winsock_;
     application::MultiplexStreams& streams_;
-    const application::SignalBoard& signal_;
-    TaskScheduler* scheduler_;
-    UsageEnvironment* environment_;
-    SatIpServer* server_ = nullptr;
+    const application::SignalReadings& signal_;
+    spdlog::logger& logger_;
+    adapters::Live555Environment runtime_;
+    adapters::MediumOwner<SatIpServer> server_;
     std::jthread worker_;
 };
 
-SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalBoard& signal, std::shared_ptr<spdlog::logger> logger)
+SatIpFrontend::SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger)
     : DeliveryFrontend(std::move(logger)), streams_(streams), signal_(signal) {}
 
 SatIpFrontend::~SatIpFrontend() { stop(); }
 
 std::expected<std::uint16_t, FrontendError> SatIpFrontend::bind(const std::string& host, std::uint16_t port)
 {
-    auto runtime = std::make_unique<Runtime>(streams_, signal_);
+    auto runtime = std::make_unique<Runtime>(streams_, signal_, log());
     const auto bound = runtime->start(host, port);
     if (!bound) {
         return std::unexpected(FrontendError::bind_failed);

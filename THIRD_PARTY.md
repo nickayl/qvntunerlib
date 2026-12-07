@@ -1,6 +1,6 @@
 # Third-party software
 
-The tuner process uses the libraries below. The exact files in an artifact are recorded in its manifest, so the list here also tells you where to look for the source and licence if you've downloaded a binary.
+The artifact manifest lists the delivered files and SHA-256 checksums. Required corresponding source and licence texts accompany each artifact.
 
 | Component | Licence | Use |
 |---|---|---|
@@ -14,10 +14,10 @@ The tuner process uses the libraries below. The exact files in an artifact are r
 | [OpenSSL](https://www.openssl.org/) | Apache-2.0 | TLS runtime |
 | [Catch2](https://github.com/catchorg/Catch2) 3.16 | BSL-1.0 | tests only |
 
-Can you replace libhdhomerun with a different build? Yes. We build it from the unmodified upstream archive and keep it as a separate shared library beside the tuner, so an ABI-compatible replacement remains possible without rebuilding qvntuner itself. The corresponding source archive and upstream licence belong in every artifact that contains it.
+libhdhomerun is dynamically linked from the unmodified upstream archive. An ABI-compatible replacement does not require recompiling qvntuner. Artifacts include the corresponding source and upstream licence.
 
-LIVE555 is different in one respect: it's linked statically when SAT>IP is built, so that artifact includes the source archive and both upstream licence texts, and the public qvntunerlib source and pinned build recipe let you relink with a compatible LIVE555 build. The Windows GCC host doesn't contain SAT>IP.
+LIVE555 is statically linked into the native host on Unix and the MSVC SAT>IP bridge on Windows. Artifacts include the pinned corresponding source and both upstream licence texts. The public qvntunerlib source and build recipe permit relinking with a compatible LIVE555 build.
 
-TSDuck on Windows is reached through a C ABI bridge. On Unix the library is linked directly, with the runtime files that the host needs. But Sentry's optional SDK has only its transport in this build, so you won't find a crash handler in the artifact. Its licence notices accompany the SDK package.
+TSDuck is accessed through a C ABI bridge on Windows and linked directly on Unix. Sentry includes transport only; no crash handler is delivered. Its licence notices accompany the SDK.
 
-Depending on which platform you build for, the HTTP library may use OpenSSL and the compression libraries zlib, Brotli or Zstandard, and the Windows package may also contain the GNU runtime libraries under their GCC runtime exception as well as the Microsoft Visual C++ redistributable files the C ABI DLLs need. Check the manifest before redistributing an artifact. Test dependencies don't belong in it.
+Platform-dependent runtime dependencies include OpenSSL, zlib, Brotli, Zstandard, GNU runtime libraries under the GCC Runtime Library Exception and Microsoft Visual C++ redistributables. Test dependencies are excluded from delivery artifacts.

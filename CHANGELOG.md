@@ -2,6 +2,13 @@
 
 All notable changes to qvntuner are documented in this file. Versions follow Semantic Versioning. The native HTTP interface retains its independent API version.
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- Windows SAT>IP client and server through a versioned MSVC C ABI.
+- Shared carrier and signal representations, and executable-relative bridge loading.
+- Pinned LIVE555 source archive for reproducible builds.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

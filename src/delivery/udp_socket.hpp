@@ -1,6 +1,6 @@
 #pragma once
 
-// The datagram calls the delivery layer and its tests share, under one spelling on every system.
+// Shared IPv4 socket declarations.
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>

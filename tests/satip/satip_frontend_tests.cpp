@@ -20,7 +20,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-// Publishes the same full TS multiplex to all readers until the shared reception stops.
+/// @brief Publishes whole TS packets until reception stops.
 class Reception final : public application::MultiplexStream {
 public:
     Reception(application::PacketFanOut& packets, application::SignalBoard& signal, std::atomic<unsigned>& starts)
@@ -141,6 +141,9 @@ TEST_CASE("The real SAT>IP client shares a reception with a native recording and
     REQUIRE(recorded);
     const auto port = rig.frontend.start("127.0.0.1", 0);
     REQUIRE(port);
+    CHECK_FALSE(rig.frontend.start("127.0.0.1", 0));
+    delivery::SatIpFrontend occupied(rig.streams, rig.signal, spdlog::default_logger());
+    CHECK_FALSE(occupied.start("127.0.0.1", *port));
     adapters::SatIpSession viewer(std::format("rtsp://127.0.0.1:{}", *port), 0, 3s);
     REQUIRE(viewer.present());
     REQUIRE(viewer.start(*rig.first));

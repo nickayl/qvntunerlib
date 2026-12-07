@@ -57,3 +57,16 @@ function(qvn_stage_sentry_runtime target)
         add_dependencies(${target} ${runtime_target})
     endif()
 endfunction()
+
+# Stages the MSVC SAT>IP producer and its exact colocated runtime for MinGW.
+function(qvn_stage_satip_runtime target)
+    if(NOT WIN32 OR MSVC OR NOT QVN_SATIP_BRIDGE_DIR)
+        return()
+    endif()
+    file(GLOB runtime LIST_DIRECTORIES false "${QVN_SATIP_BRIDGE_DIR}/*.dll")
+    set(runtime_target "${target}_satip_runtime")
+    add_custom_target(${runtime_target}
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target}>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${runtime} $<TARGET_FILE_DIR:${target}> VERBATIM)
+    add_dependencies(${target} ${runtime_target})
+endfunction()

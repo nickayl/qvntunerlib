@@ -1,6 +1,7 @@
 qvn_add_tests(qvn_host_tests
     SOURCES backend_catalogue_tests.cpp host_options_tests.cpp host_lifecycle_tests.cpp service_management_tests.cpp file_lineup_persistence_tests.cpp repeat_log_sink_tests.cpp
     LIBS qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::host_logging)
+qvn_stage_satip_runtime(qvn_host_tests)
 if(QVN_SENTRY)
     target_sources(qvn_host_tests PRIVATE sentry_telemetry_tests.cpp)
     target_link_libraries(qvn_host_tests PRIVATE qvn::host_sentry)

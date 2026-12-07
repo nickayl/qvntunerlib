@@ -236,7 +236,7 @@ std::expected<void, std::string> FileLineupPersistence::save(std::span<const Cha
     try {
         const std::scoped_lock lock(mutex_);
         auto document = write_channels(channels);
-        // A written snapshot must pass the same invariants as a restored one.
+        // Apply the same invariants before writing and restoring.
         static_cast<void>(read_channels(document));
         const auto contents = document.dump();
         if (contents.size() > maximum_bytes) { throw std::invalid_argument("snapshot oversized"); }

@@ -1,4 +1,4 @@
-// Any event table off the air: the input becomes the payload of a section whose checksum is right.
+/// @file Fuzzes event sections with valid checksums.
 #include <algorithm>
 #include <chrono>
 #include <cstddef>

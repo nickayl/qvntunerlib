@@ -1,5 +1,15 @@
 cmake_minimum_required(VERSION 3.31)
-project(qvntuner VERSION 0.2.0 LANGUAGES CXX)
+# Seed the build-local cache before vcpkg resolves the pinned port.
+set(_live555_archive "${CMAKE_CURRENT_SOURCE_DIR}/third-party/live555/live.2026.11.27.tar.gz")
+file(SHA512 "${_live555_archive}" _live555_hash)
+if(NOT _live555_hash STREQUAL "e347f3170560652d3ed155eaa35e671f4a9f0b68043f366cb87d7a8876175f001a1015a785d22dd8906f0d77257b97314452ff86c478cf75239ad2c11cd25864")
+    message(FATAL_ERROR "The pinned LIVE555 source archive has an invalid SHA-512.")
+endif()
+set(ENV{VCPKG_DOWNLOADS} "${CMAKE_BINARY_DIR}/vcpkg-downloads")
+file(MAKE_DIRECTORY "$ENV{VCPKG_DOWNLOADS}")
+file(COPY_FILE "${_live555_archive}" "$ENV{VCPKG_DOWNLOADS}/live.2026.11.27.tar.gz" ONLY_IF_DIFFERENT)
+
+project(qvntuner VERSION 0.3.0 LANGUAGES CXX)
 
 # GCC is the reference compiler and takes C++26; MSVC names no such dialect and takes its latest.
 if(MSVC)

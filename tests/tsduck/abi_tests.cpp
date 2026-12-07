@@ -15,13 +15,14 @@
 TEST_CASE("The C ABI rejects invalid arguments and names file errors", "[tsduck][abi]")
 {
     CHECK(qvn_td_version() == 2);
+    CHECK(qvn_td_minor_version() >= 1);
     CHECK(qvn_td_tune(nullptr, nullptr) == QVN_TD_FAILED);
     CHECK(qvn_td_tuner_create({nullptr, 1}, 100, 1) == nullptr);
     const char path[] = "qvn-absent-abi-recording.ts";
     auto* tuner = qvn_td_tuner_create({path, sizeof(path) - 1}, 100, 1);
     REQUIRE(tuner != nullptr);
     const qvn_td_carrier invalid{0, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 0};
-    CHECK(qvn_td_tune(tuner, &invalid) == QVN_TD_FAILED);
+    CHECK(qvn_td_tune(tuner, &invalid) == QVN_TD_INVALID_REQUEST);
     const qvn_td_carrier valid{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 0};
     CHECK(qvn_td_tune(tuner, &valid) == QVN_TD_GONE);
     qvn_td_tuner_destroy(tuner);
@@ -33,8 +34,8 @@ TEST_CASE("Packet decoding crosses the C interface without allocating for the ca
     const auto count = [](void* context, const qvn_td_service*) { ++*static_cast<int*>(context); };
     int calls = 0;
     CHECK(qvn_td_services_read(garbage.data(), garbage.size(), &calls, count) == QVN_TD_NO_SIGNAL);
-    CHECK(qvn_td_services_read(nullptr, 1, &calls, count) == QVN_TD_FAILED);
-    CHECK(qvn_td_services_read(garbage.data(), UINT64_MAX, &calls, count) == QVN_TD_FAILED);
+    CHECK(qvn_td_services_read(nullptr, 1, &calls, count) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_services_read(garbage.data(), UINT64_MAX, &calls, count) == QVN_TD_INVALID_REQUEST);
     CHECK(calls == 0);
     auto* filter = qvn_td_filter_create(1);
     REQUIRE(filter);
@@ -97,8 +98,8 @@ TEST_CASE("C ABI validation refuses null arguments, oversized text and partial p
     CHECK(qvn_td_tuner_create({path, 1024u * 1024u + 1}, 100, 1) == nullptr);
     CHECK(qvn_td_tuner_create(source, 100, 2) == nullptr);
     CHECK(qvn_td_services(nullptr, nullptr, svc) == QVN_TD_FAILED);
-    CHECK(qvn_td_inventory(1, nullptr, nullptr) == QVN_TD_FAILED);
-    CHECK(qvn_td_inventory(2, nullptr, device) == QVN_TD_FAILED);
+    CHECK(qvn_td_inventory(1, nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_inventory(2, nullptr, device) == QVN_TD_INVALID_REQUEST);
     CHECK(qvn_td_stream_create({nullptr, 1}, 100, 1, nullptr, packet, event, signal, ended) == nullptr);
     CHECK(qvn_td_stream_create(source, 100, 2, nullptr, packet, event, signal, ended) == nullptr);
     CHECK(qvn_td_stream_create(source, 100, 1, nullptr, nullptr, event, signal, ended) == nullptr);
@@ -109,36 +110,36 @@ TEST_CASE("C ABI validation refuses null arguments, oversized text and partial p
     CHECK(qvn_td_event_reader_create(nullptr, nullptr) == nullptr);
     CHECK(qvn_td_event_reader_read(nullptr, bytes, sizeof(bytes)) == QVN_TD_FAILED);
     CHECK(qvn_td_filter_read(nullptr, bytes, sizeof(bytes), nullptr, packet) == QVN_TD_FAILED);
-    CHECK(qvn_td_services_read(bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_FAILED);
-    CHECK(qvn_td_services_read(bytes, sizeof(bytes) - 1, nullptr, svc) == QVN_TD_FAILED);
-    CHECK(qvn_td_services_read(bytes, 128u * 1024u * 1024u + 188, nullptr, svc) == QVN_TD_FAILED);
+    CHECK(qvn_td_services_read(bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_services_read(bytes, sizeof(bytes) - 1, nullptr, svc) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_services_read(bytes, 128u * 1024u * 1024u + 188, nullptr, svc) == QVN_TD_INVALID_REQUEST);
 
     auto* tuner = qvn_td_tuner_create(source, 100, 1);
     REQUIRE(tuner);
-    CHECK(qvn_td_services(tuner, nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_services(tuner, nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
     const qvn_td_carrier impossible{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, 256, 0, 0};
-    CHECK(qvn_td_tune(tuner, &impossible) == QVN_TD_FAILED);
+    CHECK(qvn_td_tune(tuner, &impossible) == QVN_TD_INVALID_REQUEST);
     CHECK(qvn_td_last_failure(tuner).size != 0);
     qvn_td_tuner_destroy(tuner);
 
     auto* stream = qvn_td_stream_create(source, 100, 1, nullptr, packet, event, signal, ended);
     REQUIRE(stream);
-    CHECK(qvn_td_stream_start(stream, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_stream_start(stream, nullptr) == QVN_TD_INVALID_REQUEST);
     qvn_td_stream_destroy(stream);
 
     auto* filter = qvn_td_filter_create(1);
     REQUIRE(filter);
-    CHECK(qvn_td_filter_read(filter, bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_FAILED);
-    CHECK(qvn_td_filter_read(filter, nullptr, 188, nullptr, packet) == QVN_TD_FAILED);
-    CHECK(qvn_td_filter_read(filter, bytes, 187, nullptr, packet) == QVN_TD_FAILED);
-    CHECK(qvn_td_filter_read(filter, bytes, 128u * 1024u * 1024u + 188, nullptr, packet) == QVN_TD_FAILED);
+    CHECK(qvn_td_filter_read(filter, bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_filter_read(filter, nullptr, 188, nullptr, packet) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_filter_read(filter, bytes, 187, nullptr, packet) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_filter_read(filter, bytes, 128u * 1024u * 1024u + 188, nullptr, packet) == QVN_TD_INVALID_REQUEST);
     qvn_td_filter_destroy(filter);
 
     auto* reader = qvn_td_event_reader_create(nullptr, event);
     REQUIRE(reader);
-    CHECK(qvn_td_event_reader_read(reader, nullptr, 188) == QVN_TD_FAILED);
-    CHECK(qvn_td_event_reader_read(reader, bytes, 187) == QVN_TD_FAILED);
-    CHECK(qvn_td_event_reader_read(reader, bytes, 128u * 1024u * 1024u + 188) == QVN_TD_FAILED);
+    CHECK(qvn_td_event_reader_read(reader, nullptr, 188) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_event_reader_read(reader, bytes, 187) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_event_reader_read(reader, bytes, 128u * 1024u * 1024u + 188) == QVN_TD_INVALID_REQUEST);
     qvn_td_event_reader_destroy(reader);
 }
 
@@ -318,8 +319,8 @@ TEST_CASE("ABI v2 validates discovery handles and does not invent carrier inform
     const auto carrier = [](void*, const qvn_td_carrier*) noexcept {};
     CHECK(qvn_td_actual_carrier(nullptr, nullptr, carrier) == QVN_TD_FAILED);
     CHECK(qvn_td_discoveries(nullptr, nullptr, carrier) == QVN_TD_FAILED);
-    CHECK(qvn_td_actual_carrier(tuner, nullptr, nullptr) == QVN_TD_FAILED);
-    CHECK(qvn_td_discoveries(tuner, nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_actual_carrier(tuner, nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_discoveries(tuner, nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
     int called = 0;
     const auto count = [](void* p, const qvn_td_carrier*) noexcept { ++*static_cast<int*>(p); };
     CHECK(qvn_td_actual_carrier(tuner, &called, count) == QVN_TD_OK);
@@ -433,4 +434,19 @@ TEST_CASE("ABI v2 carries NIT discoveries, actual generation and explicit pipe r
     carrier.plp = 1;
     CHECK(qvn_td_tune(tuner, &carrier) == QVN_TD_OK);
     CHECK(qvn_td_services(tuner, nullptr, discard) == QVN_TD_PLP_UNSUPPORTED);
+}
+
+TEST_CASE("TSDuck ABI 2.1 retains a bounded diagnostic for each native handle", "[tsduck][abi]")
+{
+    auto* filter = qvn_td_filter_create(1);
+    REQUIRE(filter);
+    CHECK(qvn_td_filter_read(filter, nullptr, 188, nullptr, nullptr) == QVN_TD_INVALID_REQUEST);
+    std::array<char, 4> short_text{};
+    const auto short_size = qvn_td_last_error(nullptr, nullptr, filter, nullptr, short_text.data(), short_text.size());
+    CHECK(short_size == short_text.size());
+    CHECK(qvn_td_last_error(nullptr, nullptr, filter, nullptr, nullptr, 0) <= 256);
+    CHECK(qvn_td_tuner_create({nullptr, 1}, 1, QVN_TD_SOURCE_DEVICE) == nullptr);
+    CHECK(qvn_td_last_error(nullptr, nullptr, nullptr, nullptr, nullptr, 0) > 0);
+    CHECK(qvn_td_last_error(nullptr, nullptr, filter, nullptr, nullptr, 0) > 0);
+    qvn_td_filter_destroy(filter);
 }

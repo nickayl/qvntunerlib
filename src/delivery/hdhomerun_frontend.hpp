@@ -37,7 +37,9 @@ protected:
     [[nodiscard]] std::string_view log_route(const httplib::Request& request) const override;
 
 private:
-    // The address the client reached the device at, or none when its Host header is not an address.
+    /// @brief Gets the device address used by the client.
+    /// @param request The request carrying the Host authority.
+    /// @return The device, or none for an invalid authority.
     [[nodiscard]] std::optional<DeviceIdentity> device_reached_by(const httplib::Request& request) const;
 
     DeviceIdentity device_;

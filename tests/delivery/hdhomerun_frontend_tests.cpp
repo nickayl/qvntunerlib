@@ -33,7 +33,7 @@ public:
     std::vector<NumberedService> listed;
 };
 
-// Hands out the chunks a case queued, then the end it named.
+/// @brief Returns queued test packets and the configured stream end.
 class QueuedStream final : public qvn::application::ChannelStream {
 public:
     QueuedStream(std::deque<std::vector<std::uint8_t>> chunks, qvn::application::StreamEnd end, std::atomic<int>& open)

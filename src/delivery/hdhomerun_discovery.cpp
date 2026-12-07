@@ -114,7 +114,7 @@ bool HdHomeRunDiscovery::answers(std::span<const std::uint8_t> datagram) const n
         tags = tags.subspan(consumed + length);
     }
 
-    // A trailing byte that is no whole tag makes the request malformed.
+    // Refuse an incomplete trailing tag.
     return tags.empty() && has_type && matches_type
         && (device_id == wildcard || device_id == device_id_);
 }

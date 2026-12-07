@@ -19,7 +19,11 @@ constexpr std::size_t longest_name = 64;
 constexpr std::string_view emulated_carrier = "474000000";
 constexpr std::uint16_t longest_guide_listen = 600;
 
-// Reads a whole unsigned number in a base, or nothing when any character is left over.
+/// @brief Parses an entire unsigned integer.
+/// @tparam Number The unsigned result type.
+/// @param text The input digits.
+/// @param base The numeric base.
+/// @return The number, or none for an invalid input.
 template <typename Number>
 [[nodiscard]] std::optional<Number> whole(std::string_view text, int base = 10)
 {
@@ -161,7 +165,7 @@ constexpr std::array<std::string_view, 6> switches{"--discovery", "--no-discover
             options.lock_wait = std::chrono::milliseconds(*milliseconds);
         } else if (option == "--device-id") {
             const auto id = whole<std::uint32_t>(value, 16);
-            // All ones is the wildcard a client asks every device by.
+            // All ones is the discovery wildcard.
             if (value.size() != 8 || !id || *id == 0 || *id == 0xFFFFFFFF) {
                 return std::unexpected(refused);
             }

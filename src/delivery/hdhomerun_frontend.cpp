@@ -78,7 +78,7 @@ HdHomeRunFrontend::HdHomeRunFrontend(DeviceIdentity device, const application::L
 
 HdHomeRunFrontend::~HdHomeRunFrontend()
 {
-    // The routes read members of this leaf: serving ends before they go.
+    // Stop before destroying route dependencies.
     stop();
 }
 
@@ -161,7 +161,7 @@ void HdHomeRunFrontend::mount(httplib::Server& server)
                 return true;
             },
             [this, stream, number, recording](bool) {
-                // The tuner goes back when the answer ends, not when the connection does.
+                // Release the tuner when the response ends.
                 stream->reset();
                 SPDLOG_LOGGER_DEBUG(&log(), "Channel {} stream closed for a {}.", number, recording ? "recording" : "viewer");
             });

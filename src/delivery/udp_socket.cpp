@@ -7,7 +7,7 @@ namespace {
 constexpr std::size_t largest_datagram = 2048;
 
 #if defined(_WIN32)
-// Winsock counts its users: each socket of this file holds one use.
+/// @brief Retains the process Winsock initialization.
 struct Winsock final {
     Winsock() noexcept
     {
@@ -59,7 +59,7 @@ std::optional<std::uint16_t> UdpSocket::bind(const std::string& host, std::uint1
         return std::nullopt;
     }
 #if defined(_WIN32)
-    // Without it a second process binds the same port and takes the datagrams.
+    // Require exclusive UDP port ownership on Windows.
     const BOOL exclusive = TRUE;
     setsockopt(handle_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof(exclusive));
 #endif
@@ -120,7 +120,7 @@ bool UdpSocket::send(std::span<const std::uint8_t> bytes, const sockaddr_in& rec
 
 std::optional<std::string> UdpSocket::local_address_towards(const sockaddr_in& peer) noexcept
 {
-    // Connecting a datagram socket sends nothing: it only chooses the route.
+    // Select the route without sending a datagram.
     const UdpSocket probe;
     if (!probe.valid() || connect(probe.handle_, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer)) != 0) {
         return std::nullopt;

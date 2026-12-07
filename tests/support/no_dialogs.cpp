@@ -1,4 +1,4 @@
-// Windows loader and crash reporting must not hold a test in a modal dialog.
+// Disable modal loader and crash dialogs in tests.
 #if defined(_WIN32)
 #include <windows.h>
 namespace {
@@ -12,7 +12,7 @@ const NoNativeDialogs no_native_dialogs;
 }
 #endif
 
-// Sends the runtime's assertion and abort reports to the error stream: a dialog would hold a test run for ever.
+// Route CRT assertions and aborts to stderr.
 
 #if defined(_MSC_VER)
 

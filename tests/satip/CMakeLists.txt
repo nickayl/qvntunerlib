@@ -1,3 +1,7 @@
 if(TARGET qvn::satip)
     qvn_add_tests(qvn_satip_tests SOURCES satip_tests.cpp satip_frontend_tests.cpp LIBS qvn::satip qvn::delivery)
+    if(WIN32 AND NOT MSVC)
+        target_sources(qvn_satip_tests PRIVATE satip_bridge_tests.cpp)
+        qvn_stage_satip_runtime(qvn_satip_tests)
+    endif()
 endif()

@@ -11,9 +11,9 @@ class SatIpFrontend final : public DeliveryFrontend {
 public:
     /// @brief Makes an opt-in RTSP frontend over the shared tuner and its signal readings.
     /// @param streams The shared multiplex viewer role.
-    /// @param signal The board of tuner signal readings.
+    /// @param signal The role providing tuner signal readings.
     /// @param logger The host logger.
-    SatIpFrontend(application::MultiplexStreams& streams, const application::SignalBoard& signal, std::shared_ptr<spdlog::logger> logger);
+    SatIpFrontend(application::MultiplexStreams& streams, const application::SignalReadings& signal, std::shared_ptr<spdlog::logger> logger);
     ~SatIpFrontend() override;
 
 protected:
@@ -27,7 +27,7 @@ private:
     /// @inheritdoc
     void shutdown() override;
     application::MultiplexStreams& streams_;
-    const application::SignalBoard& signal_;
+    const application::SignalReadings& signal_;
     std::unique_ptr<Runtime> runtime_;
 };
 

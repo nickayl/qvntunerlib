@@ -23,7 +23,11 @@ const std::vector<std::uint8_t> any_tuner{0x00, 0x02, 0x00, 0x0C, 0x01, 0x04, 0x
 struct Rig {
     Rig() { logger->set_level(spdlog::level::trace); }
 
-    // Sends a datagram to the responder from a socket of the case and waits for what comes back.
+    /// @brief Sends a discovery request and waits for its response.
+    /// @param port The responder port.
+    /// @param datagram The test request.
+    /// @param wait The response deadline in milliseconds.
+    /// @return The received datagram, or none at the deadline.
     std::optional<std::vector<std::uint8_t>> ask(std::uint16_t port, const std::vector<std::uint8_t>& datagram, int wait = 3000)
     {
         sockaddr_in from{};

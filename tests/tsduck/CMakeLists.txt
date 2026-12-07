@@ -61,7 +61,7 @@ if(WIN32)
     qvn_stage_windows_runtime(qvn_tsduck_proxy_tests)
     catch_discover_tests(qvn_tsduck_proxy_tests PROPERTIES TIMEOUT 90 DISCOVERY_MODE PRE_TEST)
 
-    foreach(_kind absent incompatible)
+    foreach(_kind absent incompatible old_minor)
         set(_refusal qvn_tsduck_${_kind}_tests)
         add_executable(${_refusal} proxy_refusal_tests.cpp ../support/no_dialogs.cpp)
         target_link_libraries(${_refusal} PRIVATE qvn::tsduck Catch2::Catch2WithMain)
@@ -77,6 +77,14 @@ if(WIN32)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/incompatible")
     target_compile_definitions(qvn_tsduck_incompatible_tests PRIVATE QVN_TD_WRONG_VERSION)
     add_dependencies(qvn_tsduck_incompatible_tests qvn_tsduck_incompatible_bridge)
+
+    add_library(qvn_tsduck_old_minor_bridge SHARED old_minor_bridge.cpp)
+    target_include_directories(qvn_tsduck_old_minor_bridge PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_definitions(qvn_tsduck_old_minor_bridge PRIVATE QVN_TD_EXPORT)
+    set_target_properties(qvn_tsduck_old_minor_bridge PROPERTIES PREFIX "" OUTPUT_NAME qvn_tsduck_bridge
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/old_minor" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/old_minor")
+    target_compile_definitions(qvn_tsduck_old_minor_tests PRIVATE QVN_TD_OLD_MINOR)
+    add_dependencies(qvn_tsduck_old_minor_tests qvn_tsduck_old_minor_bridge)
 
     if(TARGET qvn_tsduck_bridge)
         add_executable(qvn_tsduck_abi_tests abi_tests.cpp ../support/no_dialogs.cpp)

@@ -7,7 +7,8 @@ param(
     [string[]] $RuntimeDirectory = @(),
     [string[]] $RuntimeFile = @(),
     [string[]] $LicenseDirectory = @(),
-    [string] $Live555Source
+    [string] $Live555Source,
+    [string] $Live555Copyright
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -51,11 +52,18 @@ function Find-Runtime([string] $Name) {
 }
 $exeName = if ($IsWindows) {'qvntuner.exe'} else {'qvntuner'}
 Add-PackageFile $Executable $exeName $true
+$satipBridge = $false
 if ($IsWindows) {
     foreach ($name in @('qvn_tsduck_bridge.dll','tsduck.dll','tscore.dll')) {
         $path = Find-Runtime $name
         if (-not $path) { throw "Missing required Windows runtime: $name" }
         Add-PackageFile $path $name $true
+    }
+    $satip = Find-Runtime 'qvn_satip_bridge.dll'
+    if (Select-String -LiteralPath $cache -Pattern '^QVN_SATIP_BRIDGE_DIR:PATH=.+$' -Quiet) {
+        if (-not $satip) { throw 'Missing configured SAT>IP bridge' }
+        Add-PackageFile $satip 'qvn_satip_bridge.dll' $true
+        $satipBridge = $true
     }
     $hdhr = Find-Runtime 'hdhomerun.dll'
     if (-not $hdhr) { $hdhr = Find-Runtime 'libhdhomerun.dll' }
@@ -138,26 +146,25 @@ if ((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInv
 Add-PackageFile $sourceArchive "sources/$sourceName"
 Add-PackageFile (Join-Path $build '_deps/libhdhomerun-src/LICENSE') 'licenses/libhdhomerun/LICENSE'
 $live555 = Select-String -LiteralPath $cache -Pattern '^unofficial-live555_DIR:PATH=(.+)$' | Select-Object -First 1
-if ($live555 -and -not $live555.Matches[0].Groups[1].Value.EndsWith('-NOTFOUND')) {
-    $liveDir = $live555.Matches[0].Groups[1].Value
-    Add-PackageFile (Join-Path (Split-Path $liveDir -Parent) 'live555/copyright') 'licenses/live555/copyright'
-    $liveArchiveName = 'live.2026.11.27.tar.gz'
-    if (-not $Live555Source) {
-        $downloads = if ($env:VCPKG_DOWNLOADS) {$env:VCPKG_DOWNLOADS} elseif ($env:VCPKG_ROOT) {Join-Path $env:VCPKG_ROOT 'downloads'} else {throw 'LIVE555 corresponding source path required'}
-        $Live555Source = Join-Path $downloads $liveArchiveName
+$nativeLive555 = $live555 -and -not $live555.Matches[0].Groups[1].Value.EndsWith('-NOTFOUND')
+if ($nativeLive555 -or $satipBridge) {
+    if (-not $Live555Copyright -and $nativeLive555) {
+        $Live555Copyright = Join-Path (Split-Path $live555.Matches[0].Groups[1].Value -Parent) 'live555/copyright'
     }
+    if (-not $Live555Copyright) { throw 'LIVE555 copyright notice required for the SAT>IP bridge' }
+    Add-PackageFile $Live555Copyright 'licenses/live555/copyright'
+    $liveArchiveName = 'live.2026.11.27.tar.gz'
+    $sourceDirectory = Join-Path $root 'third-party/live555'
+    if (-not $Live555Source) { $Live555Source = Join-Path $sourceDirectory $liveArchiveName }
     if ((Get-FileHash -LiteralPath $Live555Source -Algorithm SHA512).Hash.ToLowerInvariant() -ne 'e347f3170560652d3ed155eaa35e671f4a9f0b68043f366cb87d7a8876175f001a1015a785d22dd8906f0d77257b97314452ff86c478cf75239ad2c11cd25864') { throw 'LIVE555 corresponding source checksum mismatch' }
     Add-PackageFile $Live555Source "sources/$liveArchiveName"
-    $members = @(& tar -tf $Live555Source)
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect verified LIVE555 archive' }
-    $scratch = Join-Path ([IO.Path]::GetTempPath()) ('qvn-live555-license-' + [Guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $scratch | Out-Null
-    foreach ($name in @('COPYING','COPYING.LESSER')) {
-        $member = @($members | Where-Object { (Split-Path $_ -Leaf) -ceq $name })
-        if ($member.Count -ne 1) { throw "Missing or ambiguous LIVE555 licence text: $name" }
-        $text = Join-Path $scratch $name
-        & tar -xOf $Live555Source $member[0] > $text
-        if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $text).Length -eq 0) { throw "Cannot read LIVE555 licence text: $name" }
+    $licenseHashes = @{
+        'COPYING' = '8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903'
+        'COPYING.LESSER' = 'da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768'
+    }
+    foreach ($name in $licenseHashes.Keys) {
+        $text = Join-Path $sourceDirectory $name
+        if ((Get-FileHash -LiteralPath $text -Algorithm SHA256).Hash.ToLowerInvariant() -ne $licenseHashes[$name]) { throw "LIVE555 licence checksum mismatch: $name" }
         Add-PackageFile $text "licenses/live555/$name"
     }
 }

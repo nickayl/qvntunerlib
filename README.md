@@ -16,18 +16,18 @@ The process runs from a console, as a child of Quven, or under Windows SCM or sy
 
 ## Build
 
-GCC 16 is the reference compiler. On Windows, TSDuck uses the Microsoft C++ ABI, which is accessed through a separate MSVC-built DLL. Build the DLL from a Visual Studio developer prompt with `VCPKG_ROOT` configured.
+GCC 16 is the reference compiler. On Windows, TSDuck and LIVE555 use MSVC-built C ABI bridges. Build the DLLs from a Visual Studio developer prompt with `VCPKG_ROOT` configured.
 
 ```powershell
 cmake --preset msvc
-cmake --build --preset msvc --target qvn_tsduck_bridge
+cmake --build --preset msvc --target qvn_tsduck_bridge qvn_satip_bridge
 ```
 
-Configure GCC in MSYS2 UCRT64. Set `QVN_TSDUCK_BRIDGE_DIR` to the bridge output and `QVN_SENTRY_PREFIX` to the MSVC vcpkg SDK prefix. Enable `QVN_SENTRY=ON` for external diagnostics. See [Linux prerequisites](docs/linux-build-prerequisites.md) for the Linux configure command.
+Configure GCC in MSYS2 UCRT64. Set `QVN_TSDUCK_BRIDGE_DIR` and `QVN_SATIP_BRIDGE_DIR` to their bridge output directories, and `QVN_SENTRY_PREFIX` to the MSVC vcpkg SDK prefix. Enable `QVN_SENTRY=ON` for external diagnostics. See [Linux prerequisites](docs/linux-build-prerequisites.md) for the Linux configure command.
 
 The Windows GCC build stages its imported runtime DLLs beside the executable. The runtime-closure tests check those imports recursively with only Windows system directories on PATH.
 
-SAT>IP requires LIVE555 for the selected toolchain. The Windows GCC host does not include that adapter.
+The pinned LIVE555 source archive is in `third-party/live555`. CMake verifies its checksum and seeds the build-local vcpkg download cache.
 
 CI packaging produces a RID directory and a SHA-256 manifest. These are build artifacts; no release is published by the workflows. Workflow runs are manual until hosted verification succeeds.
 

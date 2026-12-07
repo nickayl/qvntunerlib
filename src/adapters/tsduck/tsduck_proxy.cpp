@@ -3,6 +3,9 @@
 #include "adapters/tsduck/tsduck_c.h"
 #include "adapters/native_carrier_wire.hpp"
 #include "adapters/native_signal_wire.hpp"
+#include "adapters/native_bridge_library.hpp"
+#include "adapters/native_handle.hpp"
+#include "adapters/native_diagnostic_text.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -58,21 +61,11 @@ class Bridge final {
 public:
     Bridge()
     {
-        std::wstring executable(32768, L'\0');
-        const auto size = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (size == 0 || size >= executable.size()) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 2"); }
-        executable.resize(size);
-        executable.resize(executable.find_last_of(L"\\/") + 1);
-        executable += L"qvn_tsduck_bridge.dll";
-        module_ = LoadLibraryExW(executable.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!module_) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 2; Win32 error " + std::to_string(GetLastError())); }
-        try {
-            version = load<decltype(version)>("qvn_td_version");
-            const auto actual = version();
-            if (actual != QVN_TD_ABI_VERSION) { throw std::runtime_error("qvn_tsduck_bridge.dll: found " + std::to_string(actual) + ", expected 2"); }
-#define QVN_RESOLVE(name) name = load<decltype(name)>("qvn_td_" #name)
+        version = library_.load<decltype(version)>("qvn_td_version");
+        library_.require_minor("qvn_td_minor_version", QVN_TD_ABI_MINOR);
+#define QVN_RESOLVE(name) name = library_.load<decltype(name)>("qvn_td_" #name)
             QVN_RESOLVE(tuner_create); QVN_RESOLVE(tuner_destroy); QVN_RESOLVE(tune); QVN_RESOLVE(services);
-            QVN_RESOLVE(last_failure); QVN_RESOLVE(actual_carrier); QVN_RESOLVE(discoveries); QVN_RESOLVE(set_notice_cb); QVN_RESOLVE(inventory); QVN_RESOLVE(stream_create); QVN_RESOLVE(stream_destroy);
+            QVN_RESOLVE(last_failure); QVN_RESOLVE(last_error); QVN_RESOLVE(actual_carrier); QVN_RESOLVE(discoveries); QVN_RESOLVE(set_notice_cb); QVN_RESOLVE(inventory); QVN_RESOLVE(stream_create); QVN_RESOLVE(stream_destroy);
             QVN_RESOLVE(stream_start); QVN_RESOLVE(stream_stop); QVN_RESOLVE(filter_create); QVN_RESOLVE(filter_destroy);
             QVN_RESOLVE(filter_read); QVN_RESOLVE(event_reader_create); QVN_RESOLVE(event_reader_read);
             QVN_RESOLVE(event_reader_destroy); QVN_RESOLVE(services_read);
@@ -80,33 +73,38 @@ public:
             if (set_notice_cb(nullptr, on_notice) != QVN_TD_OK) {
                 throw std::runtime_error("TSDuck ABI notice registration failed");
             }
-        } catch (...) { FreeLibrary(module_); throw; }
     }
 
-    ~Bridge() { (void)set_notice_cb(nullptr, nullptr); FreeLibrary(module_); }
+    ~Bridge() { (void)set_notice_cb(nullptr, nullptr); }
     Bridge(const Bridge&) = delete;
     Bridge& operator=(const Bridge&) = delete;
 
 #define QVN_PROC(name) decltype(&qvn_td_##name) name = nullptr
     QVN_PROC(version); QVN_PROC(tuner_create); QVN_PROC(tuner_destroy); QVN_PROC(tune); QVN_PROC(services);
-    QVN_PROC(last_failure); QVN_PROC(actual_carrier); QVN_PROC(discoveries); QVN_PROC(set_notice_cb); QVN_PROC(inventory); QVN_PROC(stream_create); QVN_PROC(stream_destroy);
+    QVN_PROC(last_failure); QVN_PROC(last_error); QVN_PROC(actual_carrier); QVN_PROC(discoveries); QVN_PROC(set_notice_cb); QVN_PROC(inventory); QVN_PROC(stream_create); QVN_PROC(stream_destroy);
     QVN_PROC(stream_start); QVN_PROC(stream_stop); QVN_PROC(filter_create); QVN_PROC(filter_destroy);
     QVN_PROC(filter_read); QVN_PROC(event_reader_create); QVN_PROC(event_reader_read); QVN_PROC(event_reader_destroy);
     QVN_PROC(services_read);
 #undef QVN_PROC
 
-private:
-    template<typename Function>
-    Function load(const char* name) const
+    template<typename T = void>
+    [[nodiscard]] std::string diagnostic(T* handle = nullptr) const
     {
-        const auto address = GetProcAddress(module_, name);
-        if (!address) { throw std::runtime_error(std::string("qvn_tsduck_bridge.dll: expected ABI 2, missing function ") + name); }
-        // Win32 specifies GetProcAddress for typed function pointers.
-        static_assert(sizeof(Function) == sizeof(address));
-        return std::bit_cast<Function>(address);
+        const qvn_td_tuner* tuner = nullptr;
+        const qvn_td_stream* stream = nullptr;
+        const qvn_td_filter* filter = nullptr;
+        const qvn_td_event_reader* event = nullptr;
+        if constexpr (std::same_as<T, qvn_td_tuner>) { tuner = handle; }
+        if constexpr (std::same_as<T, qvn_td_stream>) { stream = handle; }
+        if constexpr (std::same_as<T, qvn_td_filter>) { filter = handle; }
+        if constexpr (std::same_as<T, qvn_td_event_reader>) { event = handle; }
+        return NativeDiagnosticText().read([&](char* bytes, std::uint64_t capacity) {
+            return last_error(tuner, stream, filter, event, bytes, capacity);
+        });
     }
 
-    HMODULE module_ = nullptr;
+private:
+    NativeBridgeLibrary library_{L"qvn_tsduck_bridge.dll", "qvn_tsduck_bridge.dll", QVN_TD_ABI_VERSION, "qvn_td_version"};
 };
 
 Bridge& bridge()
@@ -128,7 +126,8 @@ TunerError error_of(int32_t status)
     case QVN_TD_BUSY: return TunerError::busy;
     case QVN_TD_NO_SIGNAL: return TunerError::no_signal;
     case QVN_TD_GONE: return TunerError::gone;
-    case QVN_TD_FAILED: return TunerError::failed;
+    case QVN_TD_FAILED:
+    case QVN_TD_INVALID_REQUEST: return TunerError::failed;
     case QVN_TD_PLP_REQUIRED: return TunerError::plp_required;
     case QVN_TD_PLP_UNSUPPORTED: return TunerError::plp_unsupported;
     }
@@ -193,28 +192,31 @@ void QVN_TD_CALL on_carrier(void* context, const qvn_td_carrier* carrier) noexce
 class TunerProxy final : public Tuner, public CarrierDiscovery {
 public:
     TunerProxy(const BackendRequest& request, bool file)
-        : handle_(bridge().tuner_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE))
+        : handle_(bridge(), bridge().tuner_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE))
     {
-        if (!handle_) { throw std::runtime_error("TSDuck tuner creation failed"); }
+        if (!handle_) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck tuner creation refused: {}.", bridge().diagnostic()); throw std::runtime_error("TSDuck tuner creation failed"); }
     }
-    ~TunerProxy() override { bridge().tuner_destroy(handle_); }
+    ~TunerProxy() override = default;
 
     std::expected<void, TunerError> tune(const domain::Multiplex& mux) override
     {
         CarrierWireWriter writer;
         const auto written = mux.accept(writer);
-        return result_of(bridge().tune(handle_, &written));
+        const auto status = bridge().tune(handle_.get(), &written);
+        if (status != QVN_TD_OK) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck tune refused: {}.", bridge().diagnostic(handle_.get())); }
+        return result_of(status);
     }
     std::expected<std::vector<ScannedService>, TunerError> read_services() override
     {
         Services output{};
-        const auto status = bridge().services(handle_, &output, on_service);
+        const auto status = bridge().services(handle_.get(), &output, on_service);
+        if (status != QVN_TD_OK) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck service read refused: {}.", bridge().diagnostic(handle_.get())); }
         return services_of(std::move(output), status);
     }
     std::shared_ptr<const domain::Multiplex> actual_carrier() const override
     {
         CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>> output{};
-        const auto status = bridge().actual_carrier(handle_, &output, on_carrier);
+        const auto status = bridge().actual_carrier(handle_.get(), &output, on_carrier);
         if (status != QVN_TD_OK || output.failed || output.value.size() > 1) {
             throw std::runtime_error("TSDuck actual carrier failed");
         }
@@ -224,12 +226,12 @@ public:
     std::vector<std::shared_ptr<const domain::Multiplex>> discovered_carriers() const override
     {
         CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>> output{};
-        const auto status = bridge().discoveries(handle_, &output, on_carrier);
+        const auto status = bridge().discoveries(handle_.get(), &output, on_carrier);
         if (status != QVN_TD_OK || output.failed) { throw std::runtime_error("TSDuck carrier discovery failed"); }
         return std::move(output.value);
     }
 private:
-    qvn_td_tuner* handle_;
+    NativeHandle<qvn_td_tuner, &Bridge::tuner_destroy> handle_;
 };
 
 class InventoryProxy final : public DeviceInventory {
@@ -261,43 +263,44 @@ private:
 
 class FilterProxy final : public ServiceFilter {
 public:
-    explicit FilterProxy(domain::ServiceId service) : handle_(bridge().filter_create(service.value()))
+    explicit FilterProxy(domain::ServiceId service) : handle_(bridge(), bridge().filter_create(service.value()))
     {
-        if (!handle_) { throw std::runtime_error("TSDuck filter creation failed"); }
+        if (!handle_) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck filter creation refused: {}.", bridge().diagnostic()); throw std::runtime_error("TSDuck filter creation failed"); }
     }
-    ~FilterProxy() override { bridge().filter_destroy(handle_); }
+    ~FilterProxy() override = default;
 
     void filter(std::span<const uint8_t> packets, std::vector<uint8_t>& kept) override
     {
         CallbackOutput<std::vector<uint8_t>*> output{&kept};
-        const auto status = bridge().filter_read(handle_, packets.data(), packets.size(), &output,
+        const auto status = bridge().filter_read(handle_.get(), packets.data(), packets.size(), &output,
             [](void* context, const uint8_t* data, uint64_t size) noexcept {
                 auto& out = *static_cast<CallbackOutput<std::vector<uint8_t>*>*>(context);
                 try { out.value->insert(out.value->end(), data, data + size); }
                 catch (...) { out.failed = true; }
             });
-        if (status != QVN_TD_OK || output.failed) { throw std::runtime_error("TSDuck packet filter failed"); }
+        if (status != QVN_TD_OK || output.failed) { SPDLOG_LOGGER_ERROR(spdlog::default_logger(), "TSDuck packet filter refused: {}.", bridge().diagnostic(handle_.get())); throw std::runtime_error("TSDuck packet filter failed"); }
     }
 private:
-    qvn_td_filter* handle_;
+    NativeHandle<qvn_td_filter, &Bridge::filter_destroy> handle_;
 };
 
 class EventProxy final : public EventReading {
 public:
     explicit EventProxy(GuideStore& events) : events_(events),
-        handle_(bridge().event_reader_create(this, [](void* context, const qvn_td_event* event) noexcept {
+        handle_(bridge(), bridge().event_reader_create(this, [](void* context, const qvn_td_event* event) noexcept {
             auto& self = *static_cast<EventProxy*>(context);
             try { store_event(self.events_, *event); } catch (...) { self.failed_ = true; }
         }))
     {
-        if (!handle_) { throw std::runtime_error("TSDuck event reader creation failed"); }
+        if (!handle_) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck event reader creation refused: {}.", bridge().diagnostic()); throw std::runtime_error("TSDuck event reader creation failed"); }
     }
-    ~EventProxy() override { bridge().event_reader_destroy(handle_); }
+    ~EventProxy() override = default;
 
     void read(std::span<const uint8_t> packets) override
     {
         failed_ = false;
-        if (bridge().event_reader_read(handle_, packets.data(), packets.size()) != QVN_TD_OK || failed_) {
+        if (bridge().event_reader_read(handle_.get(), packets.data(), packets.size()) != QVN_TD_OK || failed_) {
+            SPDLOG_LOGGER_ERROR(spdlog::default_logger(), "TSDuck event read refused: {}.", bridge().diagnostic(handle_.get()));
             throw std::runtime_error("TSDuck event reading failed");
         }
     }
@@ -305,20 +308,20 @@ public:
 private:
     GuideStore& events_;
     bool failed_ = false;
-    qvn_td_event_reader* handle_;
+    NativeHandle<qvn_td_event_reader, &Bridge::event_reader_destroy> handle_;
 };
 
 class StreamProxy final : public MultiplexStream {
 public:
     StreamProxy(const BackendRequest& request, bool file, PacketFanOut& packets, GuideStore& events, SignalBoard& signal, std::size_t tuner)
         : packets_(packets), events_(events), signal_(signal), tuner_(tuner),
-          handle_(bridge().stream_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE,
+          handle_(bridge(), bridge().stream_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE,
               this, on_packets, on_event, on_signal, on_end))
     {
-        if (!handle_) { throw std::runtime_error("TSDuck stream creation failed"); }
+        if (!handle_) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck stream creation refused: {}.", bridge().diagnostic()); throw std::runtime_error("TSDuck stream creation failed"); }
     }
 
-    ~StreamProxy() override { bridge().stream_destroy(handle_); }
+    ~StreamProxy() override = default;
 
     std::expected<void, TunerError> start(const domain::Multiplex& mux) override
     {
@@ -326,10 +329,12 @@ public:
         failed_ = false;
         CarrierWireWriter writer;
         const auto carrier = mux.accept(writer);
-        return result_of(bridge().stream_start(handle_, &carrier));
+        const auto status = bridge().stream_start(handle_.get(), &carrier);
+        if (status != QVN_TD_OK) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "TSDuck stream refused: {}.", bridge().diagnostic(handle_.get())); }
+        return result_of(status);
     }
 
-    void stop() override { bridge().stream_stop(handle_); }
+    void stop() override { bridge().stream_stop(handle_.get()); }
 
 private:
     template<typename F>
@@ -368,7 +373,7 @@ private:
     SignalBoard& signal_;
     std::size_t tuner_;
     bool failed_ = false;
-    qvn_td_stream* handle_;
+    NativeHandle<qvn_td_stream, &Bridge::stream_destroy> handle_;
 };
 
 class ReceptionProxy final : public ReceptionFactory {

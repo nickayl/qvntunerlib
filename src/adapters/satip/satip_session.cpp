@@ -1,4 +1,5 @@
 #include "adapters/satip/satip_session.hpp"
+#include "adapters/satip/live555_environment.hpp"
 
 #include <algorithm>
 #include <array>
@@ -115,9 +116,7 @@ class SatIpSession::Connection final {
 public:
     Connection(const SatIpEndpoint& endpoint, const std::string& url)
     {
-        scheduler_ = BasicTaskScheduler::createNew();
-        environment_ = BasicUsageEnvironment::createNew(*scheduler_);
-        client_ = new SatIpClient(*environment_, endpoint.root(), url);
+        client_.reset(new SatIpClient(runtime_.environment(), endpoint.root(), url));
     }
 
     ~Connection()
@@ -130,12 +129,7 @@ public:
             client_->sendTeardownCommand(*session_, SatIpClient::answered);
             static_cast<void>(wait_response(Clock::now() + 500ms));
         }
-        if (session_) {
-            Medium::close(session_);
-        }
-        Medium::close(client_);
-        environment_->reclaim();
-        delete scheduler_;
+        // Medium owners are destroyed before the environment.
     }
 
     [[nodiscard]] bool probe()
@@ -147,7 +141,7 @@ public:
 
     [[nodiscard]] std::expected<void, TunerError> start(Clock::time_point deadline)
     {
-        session_ = MediaSession::createNew(*environment_, ts_description);
+        session_.reset(MediaSession::createNew(runtime_.environment(), ts_description));
         if (!session_ || !session_->hasSubsessions()) {
             return std::unexpected(TunerError::failed);
         }
@@ -255,8 +249,8 @@ private:
     void pump(std::chrono::milliseconds duration)
     {
         EventLoopWatchVariable watch{0};
-        scheduler_->scheduleDelayedTask(std::chrono::duration_cast<std::chrono::microseconds>(duration).count(), wake, &watch);
-        scheduler_->doEventLoop(&watch);
+        runtime_.scheduler().scheduleDelayedTask(std::chrono::duration_cast<std::chrono::microseconds>(duration).count(), wake, &watch);
+        runtime_.scheduler().doEventLoop(&watch);
     }
 
     void request_frame()
@@ -290,10 +284,9 @@ private:
         }
     }
 
-    TaskScheduler* scheduler_{};
-    UsageEnvironment* environment_{};
-    SatIpClient* client_{};
-    MediaSession* session_{};
+    Live555Environment runtime_;
+    MediumOwner<SatIpClient> client_;
+    MediumOwner<MediaSession> session_;
     FramedSource* source_{};
     std::array<std::uint8_t, 188 * 512> buffer_{};
     std::size_t frame_size_ = 0;
@@ -308,7 +301,10 @@ private:
 };
 
 SatIpSession::SatIpSession(std::string source, std::size_t index, std::chrono::milliseconds wait)
-    : source_(std::move(source)), index_(index), wait_(wait) {}
+    : SatIpSession(std::move(source), index, wait, spdlog::default_logger()) {}
+
+SatIpSession::SatIpSession(std::string source, std::size_t index, std::chrono::milliseconds wait, std::shared_ptr<spdlog::logger> logger)
+    : source_(std::move(source)), index_(index), wait_(wait), logger_(std::move(logger)) {}
 
 SatIpSession::~SatIpSession() { stop(); }
 
@@ -326,7 +322,7 @@ std::expected<void, TunerError> SatIpSession::start(const domain::Multiplex& mul
     auto connection = std::make_unique<Connection>(*endpoint, endpoint->setup(*query));
     const auto result = connection->start(Clock::now() + wait_);
     if (!result) {
-        SPDLOG_LOGGER_WARN(spdlog::default_logger(), "SAT>IP reception was refused: {}.", application::code_of(result.error()));
+        SPDLOG_LOGGER_WARN(logger_, "SAT>IP reception was refused: {}.", application::code_of(result.error()));
         return result;
     }
     connection_ = std::move(connection);

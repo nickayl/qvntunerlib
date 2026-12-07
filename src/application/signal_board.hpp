@@ -54,8 +54,23 @@ struct SignalReading {
     std::optional<SignalMeasure> quality{};
 };
 
+/// @brief Reads the signal state of a set of tuners without changing it.
+class SignalReadings {
+public:
+    virtual ~SignalReadings() = default;
+    /// @brief Gets the number of tuners.
+    /// @return The count.
+    [[nodiscard]] virtual std::size_t tuners() const noexcept = 0;
+    /// @brief Gets the last reading for a tuner.
+    /// @param tuner The zero-based index.
+    /// @return The reading, or none when unavailable or out of range.
+    [[nodiscard]] virtual std::optional<SignalReading> read(std::size_t tuner) const = 0;
+protected:
+    SignalReadings() = default;
+};
+
 /// @brief Keeps the last reading of each tuner that is open, for any number of threads.
-class SignalBoard final {
+class SignalBoard final : public SignalReadings {
 public:
     /// @brief Initializes a board of tuners with no reading.
     /// @param tuners The number of tuners.
@@ -63,7 +78,7 @@ public:
 
     /// @brief Gets the number of tuners.
     /// @return The number of tuners.
-    [[nodiscard]] std::size_t tuners() const noexcept { return readings_.size(); }
+    [[nodiscard]] std::size_t tuners() const noexcept override { return readings_.size(); }
 
     /// @brief Keeps a reading.
     /// @param tuner The zero-based index of the tuner; an index past the last is ignored.
@@ -89,7 +104,7 @@ public:
     /// @brief Gets the last reading of a tuner.
     /// @param tuner The zero-based index of the tuner.
     /// @return The reading; nothing when the tuner is closed or the index is past the last.
-    [[nodiscard]] std::optional<SignalReading> read(std::size_t tuner) const
+    [[nodiscard]] std::optional<SignalReading> read(std::size_t tuner) const override
     {
         const std::scoped_lock lock(mutex_);
         return tuner < readings_.size() ? readings_[tuner] : std::nullopt;

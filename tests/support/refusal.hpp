@@ -3,7 +3,11 @@
 #include <expected>
 #include <optional>
 
-// Reads the refusal of an answer without touching the error of an answer that holds a value.
+/// @brief Reads an expected result's refusal.
+/// @tparam Value The successful value type.
+/// @tparam Error The refusal type.
+/// @param answer The result.
+/// @return The refusal, or none on success.
 template <typename Value, typename Error>
 [[nodiscard]] std::optional<Error> refusal_of(const std::expected<Value, Error>& answer)
 {
