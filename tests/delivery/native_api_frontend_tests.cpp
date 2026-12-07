@@ -24,6 +24,7 @@ public:
 class FixedLineup final : public qvn::application::LineupSource {
 public:
     std::vector<qvn::application::NumberedService> services() const override { return listed; }
+    qvn::application::LineupOrigin origin() const override { return listed.empty() ? qvn::application::LineupOrigin::empty : qvn::application::LineupOrigin::scanned; }
 
     std::vector<qvn::application::NumberedService> listed;
 };
@@ -99,7 +100,7 @@ TEST_CASE("The native interface answers its health and nothing outside its versi
 
     const auto health = client.Get("/api/v1/health");
     REQUIRE(health);
-    CHECK(health->body == R"({"status":"ok","api":1})");
+    CHECK(health->body == R"({"status":"ok","api":1,"lineup":"empty"})");
     for (const char* path : {"/api/v2/guide.xml", "/guide.xml", "/api/v1/guide.xml/", "/api/v1/GUIDE.XML", "/discover.json"}) {
         const auto other = client.Get(path);
         REQUIRE(other);

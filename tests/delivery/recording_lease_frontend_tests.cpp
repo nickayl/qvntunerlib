@@ -29,6 +29,7 @@ public:
 class Lineup final : public LineupSource {
 public:
     std::vector<NumberedService> services() const override { return {}; }
+    LineupOrigin origin() const override { return LineupOrigin::empty; }
 };
 class Scans final : public ScanControl {
 public:

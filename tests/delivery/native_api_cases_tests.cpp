@@ -1,3 +1,5 @@
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <fstream>
 #include <memory>
@@ -30,6 +32,8 @@ public:
 class ListedLineup final : public LineupSource {
 public:
     std::vector<NumberedService> services() const override { return listed; }
+    LineupOrigin origin() const override { return state.load(); }
+    std::atomic<LineupOrigin> state{LineupOrigin::empty};
 
     std::vector<NumberedService> listed;
 };
@@ -116,6 +120,13 @@ TEST_CASE("The shared cases state this build's version of the interface and its 
 
     CHECK(shared.at("api").get<int>() == NativeApiFrontend::version);
     CHECK(served.get(shared.at("health").at("path")) == shared.at("health").at("body").get<std::string>());
+    const std::array origins{LineupOrigin::empty, LineupOrigin::restored, LineupOrigin::scanned};
+    const auto& health = shared.at("healthOrigins");
+    REQUIRE(health.size() == origins.size());
+    for (std::size_t index = 0; index < origins.size(); ++index) {
+        served.lineup.state = origins[index];
+        CHECK(served.get(shared.at("health").at("path")) == health[index].at("body").get<std::string>());
+    }
 }
 
 TEST_CASE("Every scan status of the shared cases is written byte for byte", "[delivery][api][contract]")

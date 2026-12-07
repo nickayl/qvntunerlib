@@ -8,7 +8,9 @@ GuideStore::GuideStore(std::size_t capacity) : capacity_(capacity) {}
 
 bool GuideStore::put(GuideEvent event, std::chrono::sys_seconds now)
 {
-    if (event.lasts <= std::chrono::seconds::zero() || event.starts + event.lasts <= now) {
+    constexpr auto longest = std::chrono::hours(99) + std::chrono::minutes(59) + std::chrono::seconds(59);
+    if (event.lasts <= std::chrono::seconds::zero() || event.lasts > longest
+        || event.starts > std::chrono::sys_seconds::max() - event.lasts || event.starts + event.lasts <= now) {
         return false;
     }
 
@@ -48,7 +50,9 @@ std::size_t GuideStore::size() const
 
 void GuideStore::sweep(std::chrono::sys_seconds now)
 {
-    if (now < swept_ + std::chrono::minutes(1)) {
+    constexpr auto interval = std::chrono::minutes(1);
+    if (swept_ && now >= *swept_ &&
+        (*swept_ > std::chrono::sys_seconds::max() - interval || now < *swept_ + interval)) {
         return;
     }
     swept_ = now;

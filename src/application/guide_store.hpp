@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -22,7 +23,7 @@ public:
     /// @brief Keeps an event, in place of the one its service announced under the same identifier.
     /// @param event The event.
     /// @param now The present instant, in universal time.
-    /// @return `true` if the event is kept; `false` if it has ended or has no length, or the store is full of events not yet ended.
+    /// @return True when kept; false when ended, invalid, or the store is full of running events.
     bool put(GuideEvent event, std::chrono::sys_seconds now);
 
     /// @brief Gets the events kept.
@@ -36,13 +37,13 @@ public:
 private:
     using Key = std::tuple<std::uint16_t, std::uint16_t, std::uint16_t, std::uint16_t>;
 
-    // Drops what has ended; at most once a minute, so a full store is not swept per event.
+    // Sweeps the full store at most once per forward minute.
     void sweep(std::chrono::sys_seconds now);
 
     std::size_t capacity_;
     mutable std::mutex mutex_;
     std::map<Key, GuideEvent> events_;
-    std::chrono::sys_seconds swept_{};
+    std::optional<std::chrono::sys_seconds> swept_;
 };
 
 } // namespace qvn::application

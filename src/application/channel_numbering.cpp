@@ -17,7 +17,23 @@ auto identity_of(const ScannedService& service)
 std::vector<NumberedService> ChannelNumbering::number(std::span<const ScannedService> services) const
 {
     std::vector<ScannedService> ordered(services.begin(), services.end());
-    std::ranges::sort(ordered, {}, identity_of);
+    std::ranges::sort(ordered, [](const ScannedService& left, const ScannedService& right) {
+        if (identity_of(left) != identity_of(right)) {
+            return identity_of(left) < identity_of(right);
+        }
+        if (left.carrier.has_value() != right.carrier.has_value()) {
+            return left.carrier.has_value();
+        }
+        if (left.carrier != right.carrier) {
+            return left.carrier < right.carrier;
+        }
+        if (left.lcn.has_value() != right.lcn.has_value()) {
+            return left.lcn.has_value();
+        }
+        return std::tie(left.lcn, left.name) < std::tie(right.lcn, right.name);
+    });
+    const auto duplicates = std::ranges::unique(ordered, {}, identity_of);
+    ordered.erase(duplicates.begin(), duplicates.end());
 
     std::vector<NumberedService> numbered;
     numbered.reserve(ordered.size());

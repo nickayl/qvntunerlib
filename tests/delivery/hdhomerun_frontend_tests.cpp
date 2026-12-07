@@ -26,6 +26,7 @@ namespace {
 class FixedLineup final : public qvn::application::LineupSource {
 public:
     std::vector<NumberedService> services() const override { return listed; }
+    qvn::application::LineupOrigin origin() const override { return listed.empty() ? qvn::application::LineupOrigin::empty : qvn::application::LineupOrigin::scanned; }
 
     std::vector<NumberedService> listed;
 };

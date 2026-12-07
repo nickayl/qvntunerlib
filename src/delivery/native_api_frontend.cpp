@@ -50,8 +50,14 @@ void NativeApiFrontend::mount(httplib::Server& server)
         log().debug("The guide was served: {} bytes.", document.size());
         response.set_content(document, "application/xml; charset=utf-8");
     });
-    server.Get("/api/v1/health", [](const httplib::Request&, httplib::Response& response) {
-        response.set_content(R"({"status":"ok","api":1})", json);
+    server.Get("/api/v1/health", [this](const httplib::Request&, httplib::Response& response) {
+        std::string_view origin;
+        switch (lineup_.origin()) {
+        case application::LineupOrigin::empty: origin = "empty"; break;
+        case application::LineupOrigin::restored: origin = "restored"; break;
+        case application::LineupOrigin::scanned: origin = "scanned"; break;
+        }
+        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}"}})", origin), json);
     });
     server.Get("/api/v1/lineup", [this](const httplib::Request&, httplib::Response& response) {
         std::string document = "[";

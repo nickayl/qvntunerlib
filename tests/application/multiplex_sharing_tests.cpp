@@ -17,7 +17,7 @@ namespace {
 
 MultiplexKey mux(std::uint64_t hertz, std::optional<Plp> plp = std::nullopt)
 {
-    return MultiplexKey{Frequency::from_hertz(hertz).value(), plp};
+    return MultiplexKeyReader().read(qvn::domain::TerrestrialMultiplex(Frequency::from_hertz(hertz).value(), 8'000'000, plp));
 }
 
 } // namespace

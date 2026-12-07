@@ -26,6 +26,7 @@ GuideEvent event(std::uint16_t service, std::uint16_t id, std::chrono::sys_secon
 class FixedLineup final : public LineupSource {
 public:
     std::vector<NumberedService> services() const override { return listed; }
+    LineupOrigin origin() const override { return listed.empty() ? LineupOrigin::empty : LineupOrigin::scanned; }
 
     std::vector<NumberedService> listed;
 };
@@ -121,4 +122,68 @@ TEST_CASE("A line-up with no event still gives a well-formed guide with its chan
     CHECK(LineupGuide(lineup, store).document()
         == "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"qvntuner\">\n  <channel id=\"7\">\n"
            "    <display-name>Solo</display-name>\n  </channel>\n</tv>\n");
+}
+TEST_CASE("A full guide store re-arms its sweep after the wall clock moved backwards", "[application][guide][store]")
+{
+    GuideStore store(1);
+    REQUIRE(store.put(event(1, 1, noon, 3h), noon));
+    REQUIRE_FALSE(store.put(event(1, 2, noon + 3h, 1h), noon + 2h));
+    REQUIRE(store.put(event(1, 1, noon + 1h, 10min), noon + 1h));
+    CHECK(store.put(event(1, 2, noon + 1h + 11min, 1h), noon + 1h + 11min));
+    const auto kept = store.events();
+    REQUIRE(kept.size() == 1);
+    CHECK(kept[0].event == 2);
+}
+
+TEST_CASE("A clock jump backwards retains running events and a day forward clears expired ones", "[application][guide][store]")
+{
+    GuideStore store(2);
+    REQUIRE(store.put(event(1, 1, noon, 3h), noon));
+    REQUIRE(store.put(event(1, 2, noon, 4h), noon));
+    CHECK_FALSE(store.put(event(1, 3, noon + 5h, 1h), noon + 2h));
+    CHECK_FALSE(store.put(event(1, 3, noon + 5h, 1h), noon + 1h));
+    CHECK(store.size() == 2);
+    REQUIRE(store.put(event(1, 4, noon + 24h, 1h), noon + 24h));
+    CHECK(store.size() == 1);
+    CHECK(store.events().front().event == 4);
+}
+
+TEST_CASE("A guide store never admits more than its capacity under 100000 distinct events", "[application][guide][store]")
+{
+    GuideStore store(5000);
+    std::size_t accepted = 0;
+    for (std::uint32_t index = 0; index < 100'000; ++index) {
+        accepted += store.put(event(static_cast<std::uint16_t>(index / 50'000), static_cast<std::uint16_t>(index % 50'000), noon, 1h), noon);
+    }
+    CHECK(accepted == 5000);
+    CHECK(store.size() == 5000);
+    CHECK(store.events().size() == 5000);
+}
+
+TEST_CASE("A guide store refuses durations beyond the DVB event range and overflowing end times", "[application][guide][store]")
+{
+    GuideStore store(8);
+    CHECK(store.put(event(1, 1, noon, 99h + 59min + 59s), noon));
+    CHECK_FALSE(store.put(event(1, 2, noon, 100h), noon));
+    CHECK_FALSE(store.put(event(1, 3, std::chrono::sys_seconds::max() - 1s, 2s), noon));
+    CHECK(store.size() == 1);
+}
+
+TEST_CASE("Programme times remain ordered in UTC across both European daylight-saving transitions", "[application][guide][store]")
+{
+    using namespace std::chrono;
+    const sys_seconds spring = sys_days(year(2026) / 3 / 29) + 30min;
+    const sys_seconds autumn = sys_days(year(2026) / 10 / 25) + 30min;
+    const std::vector events{
+        event(1, 4, autumn + 1h, 30min, "Autumn after"),
+        event(1, 2, spring + 1h, 30min, "Spring after"),
+        event(1, 3, autumn, 1h, "Autumn before"),
+        event(1, 1, spring, 1h, "Spring before")
+    };
+    const auto guide = GuideAssembler().assemble(events);
+    CHECK_THAT(guide, ContainsSubstring("start=\"20260329003000 +0000\" stop=\"20260329013000 +0000\""));
+    CHECK_THAT(guide, ContainsSubstring("start=\"20261025003000 +0000\" stop=\"20261025013000 +0000\""));
+    CHECK(guide.find("Spring before") < guide.find("Spring after"));
+    CHECK(guide.find("Spring after") < guide.find("Autumn before"));
+    CHECK(guide.find("Autumn before") < guide.find("Autumn after"));
 }

@@ -356,3 +356,67 @@ TEST_CASE("Concurrent expiry and open at the deadline cannot reclaim an expired 
     CHECK(refusal_of(opened) == ChannelOpenError::lease_unknown);
     CHECK(rig.sharing.reserve().has_value());
 }
+
+TEST_CASE("Two recordings of one multiplex keep independent claims and the same reception", "[application][recordings]")
+{
+    Rig rig;
+    const auto first = rig.streams.take(1);
+    const auto second = rig.streams.take(2);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first->tuner == second->tuner);
+    CHECK(first->id != second->id);
+    const auto one = rig.streams.open(1, first->id);
+    const auto two = rig.streams.open(2, second->id);
+    REQUIRE(one);
+    REQUIRE(two);
+    CHECK(rig.tuners.started == std::vector<std::uint64_t>{546'000'000});
+    REQUIRE(rig.streams.release(first->id));
+    CHECK(rig.tuners.stopped.empty());
+    CHECK(refusal_of((*one)->read(0ms)) == StreamEnd::source_ended);
+    rig.publish({1, 2, 2});
+    CHECK((*two)->read(0ms).value() == std::vector<std::uint8_t>{2, 2});
+    REQUIRE(rig.streams.release(second->id));
+    CHECK(rig.tuners.stopped == std::vector<std::uint64_t>{546'000'000});
+}
+
+TEST_CASE("Releasing a recording wakes a blocked stream reader and returns its tuner once", "[application][recordings]")
+{
+    Rig rig;
+    const auto taken = rig.streams.take(1);
+    REQUIRE(taken);
+    auto stream = rig.streams.open(1, taken->id);
+    REQUIRE(stream);
+    std::atomic<bool> reading{false};
+    std::optional<StreamEnd> ended;
+    std::jthread reader([&] {
+        reading = true;
+        const auto read = (*stream)->read(1s);
+        if (!read) {
+            ended = read.error();
+        }
+    });
+    while (!reading) {
+        std::this_thread::yield();
+    }
+    std::this_thread::sleep_for(10ms);
+    REQUIRE(rig.streams.release(taken->id));
+    reader.join();
+    CHECK(ended == StreamEnd::source_ended);
+    CHECK(rig.tuners.stopped.size() == 1);
+    CHECK(refusal_of(rig.streams.release(taken->id)) == ChannelOpenError::lease_unknown);
+    CHECK(rig.tuners.stopped.size() == 1);
+    CHECK(rig.sharing.reserve());
+}
+
+TEST_CASE("A scan can reserve the only tuner when an unused recording expires", "[application][recordings]")
+{
+    std::atomic<int> seconds{0};
+    Rig rig(1, 1024, [&] { return TunedChannelStreams::Clock::time_point(std::chrono::seconds(seconds.load())); });
+    REQUIRE(rig.streams.take(1));
+    seconds = 59;
+    CHECK(refusal_of(rig.sharing.reserve()) == LeaseError::tuner_busy);
+    seconds = 60;
+    CHECK(rig.streams.list().empty());
+    CHECK(rig.sharing.reserve());
+}

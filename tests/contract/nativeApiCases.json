@@ -1,6 +1,11 @@
 {
   "api": 1,
-  "health": { "path": "/api/v1/health", "body": "{\"status\":\"ok\",\"api\":1}" },
+  "health": { "path": "/api/v1/health", "body": "{\"status\":\"ok\",\"api\":1,\"lineup\":\"empty\"}" },
+  "healthOrigins": [
+    { "origin": "empty", "body": "{\"status\":\"ok\",\"api\":1,\"lineup\":\"empty\"}" },
+    { "origin": "restored", "body": "{\"status\":\"ok\",\"api\":1,\"lineup\":\"restored\"}" },
+    { "origin": "scanned", "body": "{\"status\":\"ok\",\"api\":1,\"lineup\":\"scanned\"}" }
+  ],
   "scan": [
     { "name": "no scan yet", "running": false, "asked": 0, "total": 0, "services": 0, "outcome": "none", "body": "{\"running\":false,\"asked\":0,\"total\":0,\"services\":0,\"outcome\":\"none\"}" },
     { "name": "a scan under way", "running": true, "asked": 12, "total": 40, "services": 38, "outcome": "completed", "body": "{\"running\":true,\"asked\":12,\"total\":40,\"services\":38,\"outcome\":\"completed\"}" },
