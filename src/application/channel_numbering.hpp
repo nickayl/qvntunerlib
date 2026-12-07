@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "domain/lcn.hpp"
@@ -20,6 +21,8 @@ struct ScannedService {
     domain::ServiceId service;
     /// @brief The number the network gave the service, or none.
     std::optional<domain::Lcn> lcn;
+    /// @brief The name the service announces, empty when it announces none.
+    std::string name;
 };
 
 /// @brief Pairs a scanned service with the one number a viewer reaches it by.

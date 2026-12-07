@@ -17,6 +17,8 @@ enum class TunerError {
     no_signal,
     /// @brief The device left the machine.
     gone,
+    /// @brief The tuner failed in a way this build does not name.
+    failed,
 };
 
 /// @brief Gets the stable code of a tuner failure.
@@ -31,6 +33,8 @@ enum class TunerError {
         return "tuner.no_signal";
     case TunerError::gone:
         return "tuner.gone";
+    case TunerError::failed:
+        return "tuner.failed";
     }
     return "tuner.unknown";
 }
@@ -43,7 +47,7 @@ public:
     /// @brief Locks the tuner to a multiplex.
     /// @param multiplex The multiplex to lock to.
     /// @return Nothing once locked, or why the tuner did not lock.
-    [[nodiscard]] virtual std::expected<void, TunerError> tune(const MultiplexKey& multiplex) = 0;
+    [[nodiscard]] virtual std::expected<void, TunerError> tune(const domain::Multiplex& multiplex) = 0;
 
     /// @brief Reads the services of the multiplex the tuner is locked to.
     /// @return The services its tables name, or why they could not be read.

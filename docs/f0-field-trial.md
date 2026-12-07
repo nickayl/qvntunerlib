@@ -25,6 +25,8 @@ Facts measured on 2026-12-07 with one tuner on one antenna in Sicily; the last t
 | 594 MHz with WinTV closed | locks, 13 services; the earlier "no signal" was reception or a busy tuner, not the carrier |
 | One carrier asked as DVB-T, then as DVB-T2 | 682 MHz locks either way and gives the same stream (id 516, 44 services): the BDA driver picks the delivery itself, so the request cannot tell them apart |
 | Bitrate as the tell | 682 MHz carries 24.07 Mb/s and 546 MHz 19.50 Mb/s, both inside what first-generation DVB-T holds in 8 MHz; nothing received here needs DVB-T2 |
+| Channel numbers of the Rai multiplex | its NIT carries the numbers in descriptor 0x83 with no private data specifier before it, so a strict reader sees none and Rai 1 loses number 1; read as EACEM by default they are there |
+| TSDuck as a library from our own process | BDA is COM: the thread must be initialized for it, and the names and model files of TSDuck must sit beside its library, or every tune fails at once |
 | Tuner held by another process | a second `tsp` on the adapter while a first one holds it fails at once with "cannot start DirectShow graph: a device attached to the system is not functioning"; the same text comes when the tuner is opened straight after another process closed it. That text therefore means a busy tuner: qvntuner names it `tuner.busy`, keeps one owner per adapter and waits before reopening |
 | `tsp -P tables --all-sections` with XML | refused; binary output works |
 

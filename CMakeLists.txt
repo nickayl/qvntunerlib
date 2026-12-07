@@ -11,6 +11,8 @@ include(QvnWarnings)
 
 add_subdirectory(src/domain)
 add_subdirectory(src/application)
+add_subdirectory(src/adapters/tsduck)
+add_subdirectory(src/delivery)
 
 include(CTest)
 if(BUILD_TESTING)

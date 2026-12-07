@@ -1,5 +1,6 @@
 add_library(qvn_application STATIC
     channel_numbering.cpp
+    guide_assembler.cpp
     multiplex_sharing.cpp
     scan_use_case.cpp)
 add_library(qvn::application ALIAS qvn_application)

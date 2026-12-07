@@ -50,15 +50,15 @@ public:
 
     /// @brief Scans the carriers in order.
     /// @param tuner The tuner to scan with.
-    /// @param carriers The carriers to ask.
+    /// @param carriers The carriers to ask, none of them null.
     /// @param on_progress Called after each carrier; may be empty.
     /// @return What was found. A carrier with no signal is skipped; a device that left ends the scan and
     /// is said so, with every remaining carrier listed as skipped.
-    [[nodiscard]] ScanReport scan(Tuner& tuner, std::span<const MultiplexKey> carriers,
+    [[nodiscard]] ScanReport scan(Tuner& tuner, std::span<const domain::Multiplex* const> carriers,
         const std::function<void(const ScanProgress&)>& on_progress) const;
 
 private:
-    std::expected<std::vector<ScannedService>, TunerError> read(Tuner& tuner, const MultiplexKey& carrier) const;
+    std::expected<std::vector<ScannedService>, TunerError> read(Tuner& tuner, const domain::Multiplex& carrier) const;
 
     const ChannelNumbering& numbering_;
     std::function<void()> wait_while_busy_;

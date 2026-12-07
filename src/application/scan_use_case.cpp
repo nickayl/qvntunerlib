@@ -9,22 +9,23 @@ ScanUseCase::ScanUseCase(const ChannelNumbering& numbering, std::function<void()
 {
 }
 
-ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const MultiplexKey> carriers,
+ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const domain::Multiplex* const> carriers,
     const std::function<void(const ScanProgress&)>& on_progress) const
 {
     ScanReport report;
     std::vector<ScannedService> found;
     for (std::size_t asked = 0; asked < carriers.size(); ++asked) {
-        const MultiplexKey& carrier = carriers[asked];
+        const domain::Multiplex& carrier = *carriers[asked];
+        const MultiplexKey key = MultiplexKeyReader().read(carrier);
         if (report.interrupted) {
-            report.skipped.push_back(SkippedCarrier{carrier, TunerError::gone});
+            report.skipped.push_back(SkippedCarrier{key, TunerError::gone});
             continue;
         }
 
         if (auto services = read(tuner, carrier)) {
             found.insert(found.end(), services->begin(), services->end());
         } else {
-            report.skipped.push_back(SkippedCarrier{carrier, services.error()});
+            report.skipped.push_back(SkippedCarrier{key, services.error()});
             report.interrupted = services.error() == TunerError::gone;
         }
 
@@ -37,7 +38,7 @@ ScanReport ScanUseCase::scan(Tuner& tuner, std::span<const MultiplexKey> carrier
     return report;
 }
 
-std::expected<std::vector<ScannedService>, TunerError> ScanUseCase::read(Tuner& tuner, const MultiplexKey& carrier) const
+std::expected<std::vector<ScannedService>, TunerError> ScanUseCase::read(Tuner& tuner, const domain::Multiplex& carrier) const
 {
     for (int attempt = 0;; ++attempt) {
         auto locked = tuner.tune(carrier);

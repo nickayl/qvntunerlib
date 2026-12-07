@@ -1,0 +1,40 @@
+#pragma once
+
+#include <chrono>
+#include <memory>
+#include <string>
+
+#include "application/tuner.hpp"
+
+namespace qvn::adapters {
+
+/// @brief Drives a tuner of the machine through TSDuck: BDA on Windows, the DVB API on Linux.
+/// @details On Windows the adapter is made, used and destroyed on one thread, which it initializes for COM.
+class TsduckTuner final : public application::Tuner {
+public:
+    /// @brief Makes the adapter of one device; the device is opened by the first tune.
+    /// @param device The device as TSDuck names it, such as ":0" for the first adapter.
+    /// @param lock_wait The longest wait for a lock, and for the tables of a multiplex.
+    TsduckTuner(std::string device, std::chrono::milliseconds lock_wait);
+
+    ~TsduckTuner() override;
+    TsduckTuner(const TsduckTuner&) = delete;
+    TsduckTuner& operator=(const TsduckTuner&) = delete;
+
+    /// @inheritdoc
+    [[nodiscard]] std::expected<void, application::TunerError> tune(const domain::Multiplex& multiplex) override;
+
+    /// @inheritdoc
+    [[nodiscard]] std::expected<std::vector<application::ScannedService>, application::TunerError> read_services() override;
+
+    /// @brief Gets what TSDuck said about the last failure.
+    /// @return The message, empty after a success.
+    [[nodiscard]] const std::string& last_failure() const noexcept;
+
+private:
+    class Session;
+
+    std::unique_ptr<Session> session_;
+};
+
+} // namespace qvn::adapters

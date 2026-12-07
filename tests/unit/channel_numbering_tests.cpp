@@ -15,7 +15,7 @@ namespace {
 
 ScannedService service(std::uint16_t network, std::uint16_t stream, std::uint16_t id, int lcn = 0)
 {
-    return ScannedService{network, stream, ServiceId(id), lcn == 0 ? std::nullopt : std::optional(Lcn::from(lcn).value())};
+    return ScannedService{network, stream, ServiceId(id), lcn == 0 ? std::nullopt : std::optional(Lcn::from(lcn).value()), "service"};
 }
 
 std::vector<std::pair<std::uint16_t, std::uint32_t>> numbers_of(const std::vector<NumberedService>& numbered)

@@ -1,5 +1,7 @@
 #include <deque>
+#include <initializer_list>
 #include <map>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -14,15 +16,35 @@ using qvn::domain::ServiceId;
 
 namespace {
 
-MultiplexKey carrier(std::uint64_t hertz)
+MultiplexKey key(std::uint64_t hertz)
 {
     return MultiplexKey{Frequency::from_hertz(hertz).value(), std::nullopt};
 }
 
 ScannedService service(std::uint16_t stream, std::uint16_t id, int lcn)
 {
-    return ScannedService{1, stream, ServiceId(id), Lcn::from(lcn).value()};
+    return ScannedService{1, stream, ServiceId(id), Lcn::from(lcn).value(), "service"};
 }
+
+// Owns the carriers of a case and hands the scan their addresses.
+class Carriers final {
+public:
+    Carriers(std::initializer_list<std::uint64_t> hertz)
+    {
+        for (const std::uint64_t each : hertz) {
+            owned_.emplace_back(Frequency::from_hertz(each).value(), 8'000'000u, std::nullopt);
+        }
+        for (const auto& multiplex : owned_) {
+            asked_.push_back(&multiplex);
+        }
+    }
+
+    [[nodiscard]] std::span<const qvn::domain::Multiplex* const> span() const { return asked_; }
+
+private:
+    std::deque<qvn::domain::TerrestrialMultiplex> owned_;
+    std::vector<const qvn::domain::Multiplex*> asked_;
+};
 
 // Answers each tune from a script, carrier by carrier.
 class ScriptedTuner final : public Tuner {
@@ -31,10 +53,10 @@ public:
 
     void on(std::uint64_t hertz, std::deque<Answer> answers) { script_[hertz] = std::move(answers); }
 
-    std::expected<void, TunerError> tune(const MultiplexKey& multiplex) override
+    std::expected<void, TunerError> tune(const qvn::domain::Multiplex& multiplex) override
     {
-        tunes.push_back(multiplex.frequency.hertz());
-        auto& answers = script_.at(multiplex.frequency.hertz());
+        tunes.push_back(multiplex.frequency().hertz());
+        auto& answers = script_.at(multiplex.frequency().hertz());
         current_ = answers.front();
         if (answers.size() > 1) {
             answers.pop_front();
@@ -72,10 +94,10 @@ TEST_CASE("A scan numbers the services of every carrier that locks and skips the
     rig.tuner.on(498'000'000, {std::vector{service(10, 2, 2)}});
     rig.tuner.on(522'000'000, {TunerError::no_signal});
     rig.tuner.on(546'000'000, {std::vector{service(11, 1, 1), service(11, 3, 2)}});
-    const std::vector carriers{carrier(498'000'000), carrier(522'000'000), carrier(546'000'000)};
+    const Carriers carriers{498'000'000, 522'000'000, 546'000'000};
     std::vector<ScanProgress> progress;
 
-    const auto report = rig.use_case.scan(rig.tuner, carriers, [&](const ScanProgress& step) { progress.push_back(step); });
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), [&](const ScanProgress& step) { progress.push_back(step); });
 
     REQUIRE(report.services.size() == 3);
     CHECK(report.services[0].number == 1);
@@ -95,9 +117,9 @@ TEST_CASE("A busy tuner is asked again after a wait, and its carrier is still re
 {
     Rig rig;
     rig.tuner.on(546'000'000, {TunerError::busy, TunerError::busy, std::vector{service(11, 1, 1)}});
-    const std::vector carriers{carrier(546'000'000)};
+    const Carriers carriers{546'000'000};
 
-    const auto report = rig.use_case.scan(rig.tuner, carriers, {});
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), {});
 
     CHECK(report.services.size() == 1);
     CHECK(report.skipped.empty());
@@ -110,9 +132,9 @@ TEST_CASE("A tuner that stays busy costs its carrier alone, after a bounded numb
     Rig rig;
     rig.tuner.on(546'000'000, {TunerError::busy});
     rig.tuner.on(562'000'000, {std::vector{service(12, 5, 5)}});
-    const std::vector carriers{carrier(546'000'000), carrier(562'000'000)};
+    const Carriers carriers{546'000'000, 562'000'000};
 
-    const auto report = rig.use_case.scan(rig.tuner, carriers, {});
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), {});
 
     CHECK(rig.tuner.tunes.size() == static_cast<std::size_t>(ScanUseCase::busy_retries) + 2);
     CHECK(rig.waits == ScanUseCase::busy_retries);
@@ -128,15 +150,15 @@ TEST_CASE("A device unplugged mid-scan keeps what was found and names every carr
     rig.tuner.on(498'000'000, {std::vector{service(10, 2, 2)}});
     rig.tuner.on(522'000'000, {TunerError::gone});
     rig.tuner.on(546'000'000, {std::vector{service(11, 1, 1)}});
-    const std::vector carriers{carrier(498'000'000), carrier(522'000'000), carrier(546'000'000)};
+    const Carriers carriers{498'000'000, 522'000'000, 546'000'000};
     int steps = 0;
 
-    const auto report = rig.use_case.scan(rig.tuner, carriers, [&](const ScanProgress&) { ++steps; });
+    const auto report = rig.use_case.scan(rig.tuner, carriers.span(), [&](const ScanProgress&) { ++steps; });
 
     CHECK(report.interrupted);
     CHECK(report.services.size() == 1);
     REQUIRE(report.skipped.size() == 2);
-    CHECK(report.skipped[1].multiplex == carrier(546'000'000));
+    CHECK(report.skipped[1].multiplex == key(546'000'000));
     CHECK(report.skipped[1].reason == TunerError::gone);
     CHECK(rig.tuner.tunes == std::vector<std::uint64_t>{498'000'000, 522'000'000});
     CHECK(steps == 2);
