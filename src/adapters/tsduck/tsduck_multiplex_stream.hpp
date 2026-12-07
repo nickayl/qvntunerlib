@@ -5,7 +5,7 @@
 #include <string>
 #include <thread>
 
-#include "application/guide_store.hpp"
+#include "adapters/tsduck/stream_output.hpp"
 #include "application/reception.hpp"
 #include "application/signal_board.hpp"
 
@@ -24,6 +24,9 @@ public:
     TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
         application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner);
 
+    /// @brief Makes a stream with callbacks that receive its output.
+    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output);
+
     /// @brief Stops reading and waits for the reading thread.
     ~TsduckMultiplexStream() override;
 
@@ -39,10 +42,7 @@ public:
 private:
     std::string device_;
     std::chrono::milliseconds lock_wait_;
-    application::PacketFanOut& packets_;
-    application::GuideStore& events_;
-    application::SignalBoard& signal_;
-    std::size_t tuner_;
+    StreamOutput output_;
     std::jthread reading_;
 };
 

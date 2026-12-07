@@ -57,7 +57,12 @@ private:
 
 TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
     application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner)
-    : device_(std::move(device)), lock_wait_(lock_wait), packets_(packets), events_(events), signal_(signal), tuner_(tuner)
+    : TsduckMultiplexStream(std::move(device), lock_wait, stream_output(packets, events, signal, tuner))
+{
+}
+
+TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output)
+    : device_(std::move(device)), lock_wait_(lock_wait), output_(std::move(output))
 {
 }
 
@@ -71,37 +76,44 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
     stop();
     std::promise<std::expected<void, TunerError>> tuned;
     auto answer = tuned.get_future();
-    // The session lives on the reading thread: on Windows its COM state belongs to that thread.
-    reading_ = std::jthread([this, &multiplex, &tuned](std::stop_token stop) {
-        TsduckSession session(device_, lock_wait_);
-        const auto locked = session.tune(multiplex);
-        tuned.set_value(locked);
-        if (!locked) {
-            return;
-        }
-
-        const StopRequested stop_requested(stop);
-        TsduckEventReader guide(events_, [] { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()); });
-        std::vector<ts::TSPacket> buffer(packets_per_read);
-        auto next_signal = std::chrono::steady_clock::now();
-        while (!stop.stop_requested()) {
-            const std::size_t received = session.tuner().receive(buffer.data(), buffer.size(), &stop_requested);
-            if (received == 0) {
-                break;
+    reading_ = std::jthread([this, &multiplex, tuned = std::move(tuned)](std::stop_token stop) mutable {
+        bool announced = false;
+        try {
+            TsduckSession session(device_, lock_wait_);
+            const auto locked = session.tune(multiplex);
+            tuned.set_value(locked);
+            announced = true;
+            if (!locked) {
+                return;
             }
-            const std::span<const std::uint8_t> read(buffer.front().b, received * ts::PKT_SIZE);
-            guide.read(read);
-            packets_.publish(read);
-            if (std::chrono::steady_clock::now() >= next_signal) {
-                next_signal = std::chrono::steady_clock::now() + signal_interval;
-                ts::SignalState state;
-                if (session.tuner().getSignalState(state)) {
-                    signal_.publish(tuner_, reading_of(state));
+
+            const StopRequested stop_requested(stop);
+            TsduckEventReader guide(output_.event);
+            std::vector<ts::TSPacket> buffer(packets_per_read);
+            auto next_signal = std::chrono::steady_clock::now();
+            while (!stop.stop_requested()) {
+                const std::size_t received = session.tuner().receive(buffer.data(), buffer.size(), &stop_requested);
+                if (received == 0) {
+                    break;
+                }
+                const std::span<const std::uint8_t> read(buffer.front().b, received * ts::PKT_SIZE);
+                guide.read(read);
+                output_.packets(read);
+                if (std::chrono::steady_clock::now() >= next_signal) {
+                    next_signal = std::chrono::steady_clock::now() + signal_interval;
+                    ts::SignalState state;
+                    if (session.tuner().getSignalState(state)) {
+                        output_.signal(reading_of(state));
+                    }
                 }
             }
+        } catch (...) {
+            if (!announced) {
+                tuned.set_value(std::unexpected(TunerError::failed));
+                return;
+            }
         }
-        signal_.clear(tuner_);
-        packets_.close();
+        try { output_.end(); } catch (...) {}
     });
 
     const auto locked = answer.get();

@@ -53,8 +53,8 @@ constexpr int unix_epoch_day = 40587;
 
 class TsduckEventReader::Sections final : private ts::SectionHandlerInterface {
 public:
-    Sections(application::GuideStore& events, std::function<std::chrono::sys_seconds()> clock)
-        : events_(events), clock_(std::move(clock)), demux_(duck_, nullptr, this)
+    explicit Sections(std::function<void(application::GuideEvent)> accept)
+        : accept_(std::move(accept)), demux_(duck_, nullptr, this)
     {
         demux_.addPID(event_information_pid);
     }
@@ -85,7 +85,6 @@ private:
         const std::uint16_t service = section.tableIdExtension();
         const std::uint16_t transport_stream = word(payload);
         const std::uint16_t original_network = word(payload + 2);
-        const std::chrono::sys_seconds now = clock_();
         for (std::size_t at = 6; at + event_header <= size;) {
             const std::uint8_t* const event = payload + at;
             const std::size_t descriptors = word(event + 10) & 0x0FFFu;
@@ -100,7 +99,7 @@ private:
                 application::GuideEvent read{original_network, transport_stream, domain::ServiceId(service), word(event),
                     std::chrono::sys_days(std::chrono::days(word(event + 2) - unix_epoch_day)) + *start, *length, {}, {}};
                 read_text(payload + at, descriptors, read);
-                events_.put(std::move(read), now);
+                accept_(std::move(read));
             }
             at += descriptors;
         }
@@ -143,14 +142,20 @@ private:
         return read.toUTF8();
     }
 
-    application::GuideStore& events_;
-    std::function<std::chrono::sys_seconds()> clock_;
+    std::function<void(application::GuideEvent)> accept_;
     ts::DuckContext duck_;
     ts::SectionDemux demux_;
 };
 
 TsduckEventReader::TsduckEventReader(application::GuideStore& events, std::function<std::chrono::sys_seconds()> clock)
-    : sections_(std::make_unique<Sections>(events, std::move(clock)))
+    : TsduckEventReader([&events, clock = std::move(clock)](application::GuideEvent event) {
+        events.put(std::move(event), clock());
+    })
+{
+}
+
+TsduckEventReader::TsduckEventReader(std::function<void(application::GuideEvent)> accept)
+    : sections_(std::make_unique<Sections>(std::move(accept)))
 {
 }
 

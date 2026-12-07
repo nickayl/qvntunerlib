@@ -1,5 +1,6 @@
 #include "adapters/tsduck/ts_file_tuner.hpp"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <map>
@@ -137,6 +138,24 @@ std::expected<std::vector<application::ScannedService>, application::TunerError>
         if (file.gcount() != static_cast<std::streamsize>(ts::PKT_SIZE)) {
             break;
         }
+        if (packet.hasValidSync()) {
+            tables.feed(packet);
+        }
+    }
+    auto services = tables.services();
+    if (!services) {
+        return std::unexpected(application::TunerError::no_signal);
+    }
+    return std::move(*services);
+}
+
+std::expected<std::vector<application::ScannedService>, application::TunerError>
+TsFileTuner::services(std::span<const std::uint8_t> packets)
+{
+    Tables tables;
+    ts::TSPacket packet;
+    for (std::size_t at = 0; at < std::min(most_packets, packets.size() / ts::PKT_SIZE) && !tables.complete(); ++at) {
+        std::copy_n(packets.data() + at * ts::PKT_SIZE, ts::PKT_SIZE, packet.b);
         if (packet.hasValidSync()) {
             tables.feed(packet);
         }

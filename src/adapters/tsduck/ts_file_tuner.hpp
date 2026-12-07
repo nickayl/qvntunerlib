@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <span>
 
 #include "application/tuner.hpp"
 
@@ -22,6 +23,10 @@ public:
     /// @brief Reads the services the recording announces, with the channel numbers its network table carries.
     /// @return The services; <see cref="application::TunerError::no_signal"/> when no description table is found.
     [[nodiscard]] std::expected<std::vector<application::ScannedService>, application::TunerError> read_services() override;
+
+    /// @brief Decodes the description of services in whole transport packets.
+    [[nodiscard]] static std::expected<std::vector<application::ScannedService>, application::TunerError>
+        services(std::span<const std::uint8_t> packets);
 
 private:
     std::filesystem::path recording_;

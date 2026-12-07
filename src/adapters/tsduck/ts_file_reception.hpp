@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <thread>
 
+#include "adapters/tsduck/stream_output.hpp"
 #include "application/device_inventory.hpp"
 #include "application/guide_store.hpp"
 #include "application/reception.hpp"
@@ -27,6 +28,9 @@ public:
     TsFileMultiplexStream(std::filesystem::path recording, application::PacketFanOut& packets, application::GuideStore& events,
         application::SignalBoard& signal, std::size_t tuner);
 
+    /// @brief Makes a replay with callbacks that receive its output.
+    TsFileMultiplexStream(std::filesystem::path recording, StreamOutput output);
+
     ~TsFileMultiplexStream() override;
 
     /// @brief Starts replaying.
@@ -44,10 +48,7 @@ public:
 
 private:
     std::filesystem::path recording_;
-    application::PacketFanOut& packets_;
-    application::GuideStore& events_;
-    application::SignalBoard& signal_;
-    std::size_t tuner_;
+    StreamOutput output_;
     std::jthread replaying_;
 };
 

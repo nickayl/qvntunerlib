@@ -23,7 +23,12 @@ constexpr std::size_t pace_sample = 20'000;
 
 TsFileMultiplexStream::TsFileMultiplexStream(std::filesystem::path recording, application::PacketFanOut& packets,
     application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner)
-    : recording_(std::move(recording)), packets_(packets), events_(events), signal_(signal), tuner_(tuner)
+    : TsFileMultiplexStream(std::move(recording), stream_output(packets, events, signal, tuner))
+{
+}
+
+TsFileMultiplexStream::TsFileMultiplexStream(std::filesystem::path recording, StreamOutput output)
+    : recording_(std::move(recording)), output_(std::move(output))
 {
 }
 
@@ -60,37 +65,38 @@ std::expected<void, application::TunerError> TsFileMultiplexStream::start(const 
     }
 
     replaying_ = std::jthread([this](std::stop_token stop) {
-        std::ifstream file(recording_, std::ios::binary);
-        std::vector<std::uint8_t> buffer(pace_sample * ts::PKT_SIZE);
-        file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
-        const std::uint64_t pace = pace_of({buffer.data(), static_cast<std::size_t>(file.gcount())});
-        file.clear();
-        file.seekg(0);
-        buffer.resize(packets_per_read * ts::PKT_SIZE);
-
-        TsduckEventReader guide(events_, [] { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()); });
-        signal_.publish(tuner_, application::SignalReading{true, std::nullopt, std::nullopt});
-        auto due = std::chrono::steady_clock::now();
-        while (!stop.stop_requested()) {
+        try {
+            std::ifstream file(recording_, std::ios::binary);
+            std::vector<std::uint8_t> buffer(pace_sample * ts::PKT_SIZE);
             file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
-            const std::size_t whole = static_cast<std::size_t>(file.gcount()) / ts::PKT_SIZE * ts::PKT_SIZE;
-            if (whole == 0) {
-                // The end of the recording: it begins again.
-                file.clear();
-                if (!file.seekg(0) || file.peek() == std::ifstream::traits_type::eof()) {
-                    break;
-                }
-                continue;
-            }
+            const std::uint64_t pace = pace_of({buffer.data(), static_cast<std::size_t>(file.gcount())});
+            file.clear();
+            file.seekg(0);
+            buffer.resize(packets_per_read * ts::PKT_SIZE);
 
-            const std::span<const std::uint8_t> read(buffer.data(), whole);
-            guide.read(read);
-            packets_.publish(read);
-            due += std::chrono::microseconds(whole * 8 * 1'000'000 / pace);
-            std::this_thread::sleep_until(due);
-        }
-        signal_.clear(tuner_);
-        packets_.close();
+            TsduckEventReader guide(output_.event);
+            output_.signal(application::SignalReading{true, std::nullopt, std::nullopt});
+            auto due = std::chrono::steady_clock::now();
+            while (!stop.stop_requested()) {
+                file.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+                const std::size_t whole = static_cast<std::size_t>(file.gcount()) / ts::PKT_SIZE * ts::PKT_SIZE;
+                if (whole == 0) {
+                    // The end of the recording: it begins again.
+                    file.clear();
+                    if (!file.seekg(0) || file.peek() == std::ifstream::traits_type::eof()) {
+                        break;
+                    }
+                    continue;
+                }
+
+                const std::span<const std::uint8_t> read(buffer.data(), whole);
+                guide.read(read);
+                output_.packets(read);
+                due += std::chrono::microseconds(whole * 8 * 1'000'000 / pace);
+                std::this_thread::sleep_until(due);
+            }
+        } catch (...) {}
+        try { output_.end(); } catch (...) {}
     });
     return {};
 }
