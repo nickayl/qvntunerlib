@@ -51,5 +51,12 @@ discovery=false
 ## Logging
 
 - stderr receives all configured levels; `--verbose` enables trace/debug. stdout in child mode is reserved for readiness.
-- Each source file/line and severity admits five messages per monotonic minute; unlocated logs share the logger/severity allowance. At most 4096 source sites are tracked; further sites share an overflow allowance. Clock changes do not renew a live allowance.
+- Each source file/line and severity admits five messages per monotonic minute; unlocated logs share the logger/severity allowance. At most 4096 source sites are tracked; further sites share an overflow allowance. Clock changes do not renew a live allowance. The first admitted line of a renewed window reports its suppressed count.
 - A message is one line and at most 8192 payload bytes. `--data` rotates `qvntuner.log` at 5 MiB, keeping three archives plus the current file. A refused data log leaves stderr available.
+
+## External telemetry
+
+- `QVNTUNER_SENTRY_DSN` is opt-in; unset or empty disables the SDK, with no default endpoint. `QVN_SENTRY=OFF` builds the local logging leaf only.
+- Sentry Native 0.17.7 uses transport-only vcpkg features and explicitly disables its backend. No Crashpad handler, minidump upload, automatic session, breadcrumb, stack trace or retry cache. OS crash reporting is separate; Quven records child exit status.
+- Admitted Warning lines become Sentry Logs; Error/Critical become events. Only a fixed condition message with a hashed source-site identifier is sent. Rendered messages, source paths, hostname, username, tokens and lease IDs are excluded; before-send hooks rebuild permitted fields rather than forwarding the SDK scope. Logs receive a fresh non-user trace ID.
+- The SDK uses `<data>/sentry` or an owned temporary state folder when no data directory is configured. Temporary state is removed after the SDK closes. SDK initialization refusal leaves stderr and local logging intact. The host does not ship a crash handler or upload crash dumps.

@@ -8,3 +8,5 @@ function(qvn_target_warnings target)
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
     endif()
 endfunction()
+
+include(QvnRuntime)

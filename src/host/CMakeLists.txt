@@ -49,31 +49,40 @@ target_include_directories(qvn_host_logging PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/.
 target_link_libraries(qvn_host_logging PUBLIC spdlog::spdlog)
 qvn_target_warnings(qvn_host_logging)
 
+set(QVN_SENTRY_PREFIX "" CACHE PATH "MSVC-built Sentry 0.17.7 C SDK prefix for the MinGW host")
+set(_sentry_default ON)
+if(WIN32 AND NOT MSVC AND NOT QVN_SENTRY_PREFIX)
+    set(_sentry_default OFF)
+endif()
+option(QVN_SENTRY "Include sanitized Sentry transport" ${_sentry_default})
+if(QVN_SENTRY)
+    if(QVN_SENTRY_PREFIX)
+        find_package(sentry 0.17.7 EXACT CONFIG REQUIRED GLOBAL PATHS "${QVN_SENTRY_PREFIX}/share/sentry" NO_DEFAULT_PATH)
+    else()
+        find_package(sentry 0.17.7 EXACT CONFIG REQUIRED GLOBAL)
+    endif()
+    if(NOT SENTRY_BACKEND STREQUAL "none")
+        message(FATAL_ERROR "The Sentry SDK must be built without a crash backend")
+    endif()
+    add_library(qvn_host_sentry STATIC sentry_telemetry.cpp)
+    target_link_libraries(qvn_host_sentry PUBLIC qvn::application spdlog::spdlog sentry::sentry)
+else()
+    add_library(qvn_host_sentry STATIC sentry_sink_disabled.cpp)
+    target_link_libraries(qvn_host_sentry PUBLIC spdlog::spdlog)
+endif()
+add_library(qvn::host_sentry ALIAS qvn_host_sentry)
+target_include_directories(qvn_host_sentry PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+qvn_target_warnings(qvn_host_sentry)
+
 add_executable(qvntuner main.cpp)
-target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::host_logging qvn::delivery)
+target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::host_logging qvn::host_sentry qvn::delivery)
+qvn_stage_sentry_runtime(qvntuner)
 if(MSVC)
     # getenv is only read before any thread is started.
     target_compile_definitions(qvntuner PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 qvn_target_warnings(qvntuner)
-if(WIN32 AND TARGET qvn_tsduck_bridge AND TSDuck_RUNTIME_DIR)
-    add_custom_target(qvn_host_bridge_runtime
-        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:qvntuner>
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:qvn_tsduck_bridge>
-            "${TSDuck_RUNTIME_DIR}/tsduck.dll" "${TSDuck_RUNTIME_DIR}/tscore.dll" ${QVN_TSDUCK_CONFIGURATION}
-            $<TARGET_FILE_DIR:qvntuner>
-        DEPENDS qvn_tsduck_bridge)
-    add_dependencies(qvntuner qvn_host_bridge_runtime)
-elseif(WIN32 AND QVN_TSDUCK_BRIDGE_DIR)
-    file(GLOB _bridge_configuration "${QVN_TSDUCK_BRIDGE_DIR}/tscore.*.names" "${QVN_TSDUCK_BRIDGE_DIR}/tscore.*.xml"
-        "${QVN_TSDUCK_BRIDGE_DIR}/tsduck.*.names" "${QVN_TSDUCK_BRIDGE_DIR}/tsduck.*.xml")
-    add_custom_target(qvn_host_bridge_runtime
-        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:qvntuner>
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${QVN_TSDUCK_BRIDGE_DIR}/qvn_tsduck_bridge.dll"
-            "${QVN_TSDUCK_BRIDGE_DIR}/tsduck.dll" "${QVN_TSDUCK_BRIDGE_DIR}/tscore.dll" ${_bridge_configuration}
-            $<TARGET_FILE_DIR:qvntuner>)
-    add_dependencies(qvntuner qvn_host_bridge_runtime)
-endif()
+qvn_stage_tsduck_runtime(qvntuner)
 if(WIN32 AND TARGET qvn_libhdhomerun)
     add_custom_command(TARGET qvntuner POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:qvn_libhdhomerun> $<TARGET_FILE_DIR:qvntuner>)

@@ -1,8 +1,11 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -26,16 +29,17 @@ public:
     /// @brief Determines whether the message fits its site's current allowance.
     /// @param message The source location, logger name and severity identify the site.
     /// @param now Monotonic time; a backward jump does not replenish the allowance.
-    /// @return True if the message may be forwarded. Calls must be serialized.
-    [[nodiscard]] bool allow(const spdlog::details::log_msg& message, Clock::time_point now);
+    /// @return The prior window's suppressed count when admitted, or nothing when refused. Calls must be serialized.
+    [[nodiscard]] std::optional<std::uint64_t> allow(const spdlog::details::log_msg& message, Clock::time_point now);
 
 private:
     using Site = std::tuple<std::string, int, spdlog::level::level_enum>;
     struct Window {
         Clock::time_point start{};
         unsigned admitted = 0;
+        std::uint64_t suppressed = 0;
     };
-    [[nodiscard]] bool consume(Window& state, Clock::time_point now) const;
+    [[nodiscard]] std::optional<std::uint64_t> consume(Window& state, Clock::time_point now) const;
     std::map<Site, Window> sites_;
     Window overflow_;
 };
@@ -43,12 +47,15 @@ private:
 /// @brief Forwards capped, single-line messages to the configured host sinks.
 class RepeatLogSink final : public spdlog::sinks::base_sink<std::mutex> {
 public:
+    /// @brief Reads the monotonic clock used for repeat allowances.
+    using Now = std::function<RepeatGate::Clock::time_point()>;
     /// @brief The most message bytes kept before formatting.
     static constexpr std::size_t maximum_payload_bytes = 8192;
 
     /// @brief Wraps the sinks that own the actual stdout/stderr, file or telemetry output.
     /// @param outputs The sinks to forward admitted messages to.
-    explicit RepeatLogSink(std::vector<spdlog::sink_ptr> outputs);
+    /// @param now Reads monotonic time at admission.
+    explicit RepeatLogSink(std::vector<spdlog::sink_ptr> outputs, Now now = RepeatGate::Clock::now);
 
 protected:
     /// @inheritdoc
@@ -63,6 +70,7 @@ protected:
 private:
     RepeatGate gate_;
     std::vector<spdlog::sink_ptr> outputs_;
+    Now now_;
 };
 
 } // namespace qvn::host

@@ -33,6 +33,7 @@
 #include "host/host_lifecycles.hpp"
 #include "host/logger_telemetry.hpp"
 #include "host/repeat_log_sink.hpp"
+#include "host/sentry_sink_factory.hpp"
 #include "host/host_options.hpp"
 #include "host/service_management.hpp"
 #include "host/stop_deadline.hpp"
@@ -55,6 +56,16 @@ using Carriers = std::vector<std::shared_ptr<const domain::Multiplex>>;
 struct InitialScanResult {
     std::vector<application::Channel> channels;
     bool interrupted;
+};
+
+// Keeps the process logger alive only while host resources use it.
+class DefaultLoggerScope final {
+public:
+    explicit DefaultLoggerScope(std::shared_ptr<spdlog::logger> logger) : previous_(spdlog::default_logger())
+    { spdlog::set_default_logger(std::move(logger)); }
+    ~DefaultLoggerScope() { spdlog::set_default_logger(std::move(previous_)); }
+private:
+    std::shared_ptr<spdlog::logger> previous_;
 };
 
 // Scans once with a tuner of its own, which is closed before any channel is opened.
@@ -145,11 +156,15 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
             }
         }
     }
+    const char* sentry_dsn = std::getenv("QVNTUNER_SENTRY_DSN");
+    const auto external = host::SentrySinkFactory().open(sentry_dsn ? sentry_dsn : "", options->data);
+    if (external && *external) { sinks.push_back(*external); }
     const auto capped = std::make_shared<host::RepeatLogSink>(std::move(sinks));
     const auto log = std::make_shared<spdlog::logger>("qvntuner", capped);
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
-    spdlog::set_default_logger(log);
+    const DefaultLoggerScope default_logger(log);
+    if (!external) { SPDLOG_LOGGER_WARN(log, "External telemetry unavailable."); }
     if (data_log_failed) {
         SPDLOG_LOGGER_WARN(log, "Data log unavailable; continuing on stderr.");
     }

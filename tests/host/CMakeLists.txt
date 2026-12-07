@@ -1,6 +1,11 @@
 qvn_add_tests(qvn_host_tests
     SOURCES backend_catalogue_tests.cpp host_options_tests.cpp host_lifecycle_tests.cpp service_management_tests.cpp file_lineup_persistence_tests.cpp repeat_log_sink_tests.cpp
     LIBS qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::host_logging)
+if(QVN_SENTRY)
+    target_sources(qvn_host_tests PRIVATE sentry_telemetry_tests.cpp)
+    target_link_libraries(qvn_host_tests PRIVATE qvn::host_sentry)
+    qvn_stage_sentry_runtime(qvn_host_tests)
+endif()
 find_program(QVN_HOST_POWERSHELL NAMES pwsh)
 find_program(QVN_HOST_TSP NAMES tsp HINTS "$ENV{ProgramFiles}/TSDuck/bin")
 if(WIN32 AND QVN_HOST_POWERSHELL AND QVN_HOST_TSP AND TARGET qvn::tsduck)

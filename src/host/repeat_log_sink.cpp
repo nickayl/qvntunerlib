@@ -1,6 +1,8 @@
 #include "host/repeat_log_sink.hpp"
 
 #include <algorithm>
+#include <format>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -8,18 +10,24 @@
 
 namespace qvn::host {
 
-bool RepeatGate::consume(Window& state, Clock::time_point now) const
+std::optional<std::uint64_t> RepeatGate::consume(Window& state, Clock::time_point now) const
 {
+    std::uint64_t suppressed = 0;
     if (state.admitted == 0 || (now >= state.start && now - state.start >= window)) {
+        suppressed = state.suppressed;
         state.start = now;
         state.admitted = 0;
+        state.suppressed = 0;
     }
-    if (state.admitted >= limit) { return false; }
+    if (state.admitted >= limit) {
+        if (state.suppressed < std::numeric_limits<std::uint64_t>::max()) { ++state.suppressed; }
+        return std::nullopt;
+    }
     ++state.admitted;
-    return true;
+    return suppressed;
 }
 
-bool RepeatGate::allow(const spdlog::details::log_msg& message, Clock::time_point now)
+std::optional<std::uint64_t> RepeatGate::allow(const spdlog::details::log_msg& message, Clock::time_point now)
 {
     const auto& source = message.source;
     const bool located = !source.empty() && source.filename != nullptr;
@@ -31,7 +39,7 @@ bool RepeatGate::allow(const spdlog::details::log_msg& message, Clock::time_poin
     return consume(sites_.try_emplace(std::move(site)).first->second, now);
 }
 
-RepeatLogSink::RepeatLogSink(std::vector<spdlog::sink_ptr> outputs) : outputs_(std::move(outputs))
+RepeatLogSink::RepeatLogSink(std::vector<spdlog::sink_ptr> outputs, Now now) : outputs_(std::move(outputs)), now_(std::move(now))
 {
     if (outputs_.empty() || std::ranges::any_of(outputs_, [](const auto& output) { return !output; })) {
         throw std::invalid_argument("The repeat cap requires output sinks");
@@ -40,8 +48,10 @@ RepeatLogSink::RepeatLogSink(std::vector<spdlog::sink_ptr> outputs) : outputs_(s
 
 void RepeatLogSink::sink_it_(const spdlog::details::log_msg& message)
 {
-    if (!gate_.allow(message, RepeatGate::Clock::now())) { return; }
-    const auto count = std::min(message.payload.size(), maximum_payload_bytes);
+    const auto admitted = gate_.allow(message, now_());
+    if (!admitted) { return; }
+    const std::string suffix = *admitted == 0 ? std::string() : std::format(" ({} similar suppressed)", *admitted);
+    const auto count = std::min(message.payload.size(), maximum_payload_bytes - suffix.size());
     std::string bounded(message.payload.data(), count);
     for (char& c : bounded) {
         const auto byte = static_cast<unsigned char>(c);
@@ -52,6 +62,7 @@ void RepeatLogSink::sink_it_(const spdlog::details::log_msg& message)
         while (!bounded.empty() && (static_cast<unsigned char>(bounded.back()) & 0xc0) == 0x80) { bounded.pop_back(); }
         if (!bounded.empty() && static_cast<unsigned char>(bounded.back()) >= 0xc0) { bounded.pop_back(); }
     }
+    bounded += suffix;
     auto forwarded = message;
     forwarded.payload = spdlog::string_view_t(bounded.data(), bounded.size());
     for (const auto& output : outputs_) {

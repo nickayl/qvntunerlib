@@ -6,5 +6,13 @@
     "catch2",
     "nlohmann-json",
     "spdlog"
-  ]
+  ],
+  "default-features": ["telemetry"],
+  "features": {
+    "telemetry": {
+      "description": "Sentry transport only; no crash backend",
+      "dependencies": [{"name": "sentry-native", "default-features": false, "features": ["transport"]}]
+    }
+  },
+  "overrides": [{"name": "sentry-native", "version": "0.17.7"}]
 }

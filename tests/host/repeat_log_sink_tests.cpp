@@ -108,3 +108,23 @@ TEST_CASE("Rotating file output is bounded even if producers supply oversized lo
     CHECK(bytes <= size * (archives + 1));
     fs::remove_all(folder);
 }
+
+TEST_CASE("Renewed source windows report their suppressed messages exactly once", "[host][logging]")
+{
+    auto now = RepeatGate::Clock::time_point(10s);
+    std::ostringstream output;
+    auto capped = std::make_shared<RepeatLogSink>(std::vector<spdlog::sink_ptr>{std::make_shared<spdlog::sinks::ostream_sink_mt>(output)}, [&] { return now; });
+    spdlog::logger logger("fixture", capped);
+    logger.set_pattern("%v");
+    const spdlog::source_loc site("fixture.cpp", 40, "warn");
+    for (int i = 0; i < 1005; ++i) { logger.log(site, spdlog::level::warn, "condition"); }
+    CHECK(output.str().find("suppressed") == std::string::npos);
+    now += 60s;
+    logger.log(site, spdlog::level::warn, "condition");
+    logger.log(site, spdlog::level::warn, "again");
+    const auto written = output.str();
+    const auto notice = written.find("condition (1000 similar suppressed)");
+    REQUIRE(notice != std::string::npos);
+    CHECK(written.find("similar suppressed", notice + 35) == std::string::npos);
+    CHECK(std::ranges::count(written, '\n') == 7);
+}
