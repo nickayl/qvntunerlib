@@ -22,13 +22,20 @@ struct Channel {
 /// @brief Holds the channels the last scan found; safe to read while another thread replaces them.
 class Lineup final : public LineupSource {
 public:
-    /// @brief Replaces every channel.
+    /// @brief Replaces every channel from a successful scan; an empty scan preserves a restored snapshot.
     /// @param channels The channels; one without a carrier is left out, and of two with one number the first stays.
     void replace(std::vector<Channel> channels);
+
+    /// @brief Replaces the line-up with channels restored from persistent storage.
+    /// @param channels The saved channels and carrier mappings.
+    void replace_restored(std::vector<Channel> channels);
 
     /// @brief Gets the services of the line-up, in the order they were given.
     /// @return The numbered services.
     [[nodiscard]] std::vector<NumberedService> services() const override;
+
+    /// @inheritdoc
+    [[nodiscard]] LineupOrigin origin() const override;
 
     /// @brief Finds a channel by its number.
     /// @param number The number the line-up gives the channel.
@@ -36,8 +43,10 @@ public:
     [[nodiscard]] std::optional<Channel> channel(std::uint32_t number) const;
 
 private:
+    void replace_with_origin(std::vector<Channel> channels, LineupOrigin origin);
     mutable std::mutex mutex_;
     std::vector<Channel> channels_;
+    LineupOrigin origin_ = LineupOrigin::empty;
 };
 
 } // namespace qvn::application
