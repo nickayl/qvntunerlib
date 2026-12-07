@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -10,8 +11,21 @@
 #include <vector>
 
 #include "application/guide_assembler.hpp"
+#include "application/telemetry.hpp"
 
 namespace qvn::application {
+
+/// @brief Names the outcome of an announced guide event.
+enum class GuidePutResult {
+    /// @brief The event was stored.
+    stored,
+    /// @brief The event had already ended.
+    expired,
+    /// @brief The event's time or duration was invalid.
+    invalid,
+    /// @brief The store could not admit another event.
+    capacity_full,
+};
 
 /// @brief Reads the events available to a guide.
 class GuideEventSource {
@@ -29,13 +43,14 @@ class GuideStore final : public GuideEventSource {
 public:
     /// @brief Initializes an empty store.
     /// @param capacity The most events kept at once.
-    explicit GuideStore(std::size_t capacity);
+    /// @param telemetry The reporter; it outlives this store.
+    GuideStore(std::size_t capacity, Telemetry& telemetry);
 
     /// @brief Keeps an event, in place of the one its service announced under the same identifier.
     /// @param event The event.
     /// @param now The present instant, in universal time.
-    /// @return True when kept; false when ended, invalid, or the store is full of running events.
-    bool put(GuideEvent event, std::chrono::sys_seconds now);
+    /// @return The stored event or the reason it was refused.
+    [[nodiscard]] GuidePutResult put(GuideEvent event, std::chrono::sys_seconds now);
 
     /// @brief Gets the events kept.
     /// @return A copy of the events, ordered by network, stream, service and identifier.
@@ -52,6 +67,9 @@ private:
     void sweep(std::chrono::sys_seconds now);
 
     std::size_t capacity_;
+    Telemetry& telemetry_;
+    std::atomic_flag invalid_reported_{};
+    std::atomic_flag capacity_reported_{};
     mutable std::mutex mutex_;
     std::map<Key, GuideEvent> events_;
     std::optional<std::chrono::sys_seconds> swept_;

@@ -30,7 +30,7 @@ struct StreamOutput {
     return {
         [&packets](std::span<const std::uint8_t> read) { packets.publish(read); },
         [&events](application::GuideEvent event) {
-            events.put(std::move(event), std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+            static_cast<void>(events.put(std::move(event), std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())));
         },
         [&signal, tuner](const application::SignalReading& reading) { signal.publish(tuner, reading); },
         [&signal, tuner, &packets] { signal.clear(tuner); packets.close(); },

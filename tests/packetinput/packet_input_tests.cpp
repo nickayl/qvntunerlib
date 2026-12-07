@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -68,7 +69,8 @@ TEST_CASE("A packet input does not send a corrupt batch to the decoder or a view
     application::BackendRequest request{"fake", 10ms, decoder};
     application::PacketFanOut fanout(1024);
     auto reader = fanout.subscribe();
-    application::GuideStore events(1);
+    qvn::testing::RecordingTelemetry telemetry;
+    application::GuideStore events(1, telemetry);
     application::SignalBoard signal(1);
     adapters::PacketInputStream<Session> stream(request, 0, fanout, events, signal);
     const domain::AtscMultiplex multiplex(*domain::Frequency::from_hertz(546'000'000));
@@ -191,7 +193,8 @@ TEST_CASE("A scan returns early when services appear, and caps the captured pack
 TEST_CASE("A packet input stream survives one status failure but closes after consecutive failures")
 {
     auto decoder = std::make_shared<Decoder>();
-    application::GuideStore events(1);
+    qvn::testing::RecordingTelemetry telemetry;
+    application::GuideStore events(1, telemetry);
     application::SignalBoard board(1);
     application::PacketFanOut recovering(1'000'000);
     auto reader = recovering.subscribe();
@@ -219,7 +222,8 @@ TEST_CASE("A packet input stream survives one status failure but closes after co
 TEST_CASE("A refused or idle packet input does not keep a worker after stopping")
 {
     auto decoder = std::make_shared<Decoder>();
-    application::GuideStore events(1);
+    qvn::testing::RecordingTelemetry telemetry;
+    application::GuideStore events(1, telemetry);
     application::SignalBoard board(1);
     application::PacketFanOut packets(1024);
     adapters::PacketInputStream<ScriptedSession> busy({"busy", 1ms, decoder}, 0, packets, events, board);
@@ -238,7 +242,8 @@ TEST_CASE("A refused or idle packet input does not keep a worker after stopping"
 
 TEST_CASE("A packet input without decoding does not return an absent filter across the port")
 {
-    application::GuideStore guide(1);
+    qvn::testing::RecordingTelemetry telemetry;
+    application::GuideStore guide(1, telemetry);
     application::SignalBoard signal(1);
     adapters::PacketInputReception<Session> reception({"unused", 10ms}, guide, signal);
     CHECK_THROWS_AS(reception.filter(domain::ServiceId(1)), std::logic_error);

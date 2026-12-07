@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 #include <chrono>
 #include <atomic>
 #include <cstdint>
@@ -170,7 +171,8 @@ TEST_CASE("A replay publishes the recording again and again until it is stopped,
     fill(bytes, 50);
     const Recording recording(bytes, "loop");
     qvn::application::PacketFanOut packets(64 * 1024 * 1024);
-    qvn::application::GuideStore events(8);
+    qvn::testing::RecordingTelemetry telemetry;
+    qvn::application::GuideStore events(8, telemetry);
     qvn::application::SignalBoard signal(1);
     TsFileMultiplexStream stream(recording.path(), packets, events, signal, 0);
     const auto reader = packets.subscribe();

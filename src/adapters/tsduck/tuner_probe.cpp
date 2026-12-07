@@ -36,19 +36,43 @@ private:
     std::shared_ptr<spdlog::logger> logger_;
 };
 
+/// @brief Reports probe conditions through its logger.
+class ProbeTelemetry final : public application::Telemetry {
+public:
+    /// @brief Initializes the probe telemetry.
+    /// @param logger The probe logger with an error handler.
+    explicit ProbeTelemetry(std::shared_ptr<spdlog::logger> logger) : logger_(std::move(logger)) {}
+    /// @inheritdoc
+    void report(application::TelemetryLevel level, std::string_view site, std::string_view message) override
+    {
+        switch (level) {
+        case application::TelemetryLevel::warning:
+            logger_->log(spdlog::level::warn, "{}: {}", site, message);
+            return;
+        case application::TelemetryLevel::error:
+            logger_->log(spdlog::level::err, "{}: {}", site, message);
+            return;
+        }
+        logger_->warn("Unknown telemetry level.");
+    }
+private:
+    std::shared_ptr<spdlog::logger> logger_;
+};
+
 /// @brief Reads a multiplex and reports packet synchronization.
 /// @param device The device name.
 /// @param frequency The carrier frequency.
 /// @param seconds The capture duration.
 /// @param platform The platform shared with the stream.
 /// @param diagnostic The probe diagnostic sink.
+/// @param telemetry The probe condition reporter.
 /// @return Zero on success, otherwise a failure code.
 int stream(const char* device, const domain::Frequency frequency, int seconds, std::shared_ptr<const adapters::TsduckPlatform> platform,
-    std::shared_ptr<application::StreamDiagnostic> diagnostic)
+    std::shared_ptr<application::StreamDiagnostic> diagnostic, application::Telemetry& telemetry)
 {
     application::PacketFanOut packets(64 * 1024 * 1024);
     const auto reader = packets.subscribe();
-    application::GuideStore events(4096);
+    application::GuideStore events(4096, telemetry);
     application::SignalBoard signal(1);
     adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, platform, std::move(diagnostic));
     const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
@@ -95,6 +119,7 @@ int main(int argc, char* argv[])
     const auto log_failures = std::make_shared<std::atomic_uint64_t>(0);
     logger->set_error_handler([log_failures](const std::string&) noexcept { log_failures->fetch_add(1, std::memory_order_relaxed); });
     const auto diagnostic = std::make_shared<ProbeStreamDiagnostic>(logger);
+    ProbeTelemetry telemetry(logger);
     if (argc == 5 && std::string_view(argv[1]) == "--stream") {
         std::uint64_t hertz = 0;
         int seconds = 0;
@@ -107,7 +132,7 @@ int main(int argc, char* argv[])
             std::cerr << "usage: qvn_tuner_probe --stream <device> <hertz> <seconds 1-600>\n";
             return 2;
         }
-        return stream(argv[2], *frequency, seconds, platform, diagnostic);
+        return stream(argv[2], *frequency, seconds, platform, diagnostic, telemetry);
     }
 
     if (argc < 3) {

@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 #include <chrono>
 #include <string>
 #include <thread>
@@ -35,10 +36,11 @@ public:
 
 TEST_CASE("An event announced again replaces the one kept, even in a full store", "[application][guide][store]")
 {
-    GuideStore store(1);
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(1, telemetry);
 
-    REQUIRE(store.put(event(1, 7, noon, 1h, "first"), noon));
-    REQUIRE(store.put(event(1, 7, noon, 2h, "second"), noon));
+    REQUIRE(store.put(event(1, 7, noon, 1h, "first"), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(1, 7, noon, 2h, "second"), noon) == GuidePutResult::stored);
 
     const auto kept = store.events();
     REQUIRE(kept.size() == 1);
@@ -48,37 +50,40 @@ TEST_CASE("An event announced again replaces the one kept, even in a full store"
 
 TEST_CASE("An event that ended, ends now or has no length is not kept", "[application][guide][store]")
 {
-    GuideStore store(8);
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(8, telemetry);
 
-    CHECK_FALSE(store.put(event(1, 1, noon - 2h, 1h), noon));
-    CHECK_FALSE(store.put(event(1, 2, noon - 1h, 1h), noon));
-    CHECK_FALSE(store.put(event(1, 3, noon, 0s), noon));
-    CHECK_FALSE(store.put(event(1, 4, noon + 1h, -1s), noon));
-    CHECK(store.put(event(1, 5, noon - 1h, 1h + 1s), noon));
+    CHECK(store.put(event(1, 1, noon - 2h, 1h), noon) == GuidePutResult::expired);
+    CHECK(store.put(event(1, 2, noon - 1h, 1h), noon) == GuidePutResult::expired);
+    CHECK(store.put(event(1, 3, noon, 0s), noon) == GuidePutResult::invalid);
+    CHECK(store.put(event(1, 4, noon + 1h, -1s), noon) == GuidePutResult::invalid);
+    CHECK(store.put(event(1, 5, noon - 1h, 1h + 1s), noon) == GuidePutResult::stored);
     CHECK(store.size() == 1);
 }
 
 TEST_CASE("A full store makes room from what ended and refuses when nothing has", "[application][guide][store]")
 {
-    GuideStore store(2);
-    REQUIRE(store.put(event(1, 1, noon, 30min), noon));
-    REQUIRE(store.put(event(1, 2, noon, 3h), noon));
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(2, telemetry);
+    REQUIRE(store.put(event(1, 1, noon, 30min), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(1, 2, noon, 3h), noon) == GuidePutResult::stored);
 
-    CHECK_FALSE(store.put(event(1, 3, noon + 1h, 1h), noon + 10min));
-    CHECK(store.put(event(1, 3, noon + 1h, 1h), noon + 41min));
+    CHECK(store.put(event(1, 3, noon + 1h, 1h), noon + 10min) == GuidePutResult::capacity_full);
+    CHECK(store.put(event(1, 3, noon + 1h, 1h), noon + 41min) == GuidePutResult::stored);
     CHECK(store.size() == 2);
-    CHECK_FALSE(store.put(event(1, 4, noon + 2h, 1h), noon + 50min));
+    CHECK(store.put(event(1, 4, noon + 2h, 1h), noon + 50min) == GuidePutResult::capacity_full);
 }
 
 TEST_CASE("Writers on several threads lose no event", "[application][guide][store]")
 {
-    GuideStore store(4000);
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(4000, telemetry);
     {
         std::vector<std::jthread> writers;
         for (std::uint16_t service = 0; service < 4; ++service) {
             writers.emplace_back([&store, service] {
                 for (std::uint16_t id = 0; id < 1000; ++id) {
-                    store.put(event(service, id, noon, 1h), noon);
+                    static_cast<void>(store.put(event(service, id, noon, 1h), noon));
                     static_cast<void>(store.size());
                 }
             });
@@ -91,10 +96,11 @@ TEST_CASE("Writers on several threads lose no event", "[application][guide][stor
 
 TEST_CASE("The guide of a line-up names its channels by number and leaves out a service it does not list", "[application][guide][store]")
 {
-    GuideStore store(8);
-    REQUIRE(store.put(event(1551, 1, noon + 1h, 1h, "Dopo"), noon));
-    REQUIRE(store.put(event(1551, 2, noon, 1h, "Prima & <ora>"), noon));
-    REQUIRE(store.put(event(9999, 3, noon, 1h, "Altrove"), noon));
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(8, telemetry);
+    REQUIRE(store.put(event(1551, 1, noon + 1h, 1h, "Dopo"), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(1551, 2, noon, 1h, "Prima & <ora>"), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(9999, 3, noon, 1h, "Altrove"), noon) == GuidePutResult::stored);
     FixedLineup lineup;
     lineup.listed = {NumberedService{ScannedService{8572, 203, ServiceId(1552), std::nullopt, "Rai 2"}, 2},
         NumberedService{ScannedService{8572, 203, ServiceId(1551), std::nullopt, "Rai <1>"}, 1},
@@ -115,7 +121,8 @@ TEST_CASE("The guide of a line-up names its channels by number and leaves out a 
 
 TEST_CASE("A line-up with no event still gives a well-formed guide with its channels", "[application][guide][store]")
 {
-    const GuideStore store(8);
+    qvn::testing::RecordingTelemetry telemetry;
+    const GuideStore store(8, telemetry);
     FixedLineup lineup;
     lineup.listed = {NumberedService{ScannedService{1, 1, ServiceId(1), std::nullopt, "Solo"}, 7}};
 
@@ -125,11 +132,12 @@ TEST_CASE("A line-up with no event still gives a well-formed guide with its chan
 }
 TEST_CASE("A full guide store re-arms its sweep after the wall clock moved backwards", "[application][guide][store]")
 {
-    GuideStore store(1);
-    REQUIRE(store.put(event(1, 1, noon, 3h), noon));
-    REQUIRE_FALSE(store.put(event(1, 2, noon + 3h, 1h), noon + 2h));
-    REQUIRE(store.put(event(1, 1, noon + 1h, 10min), noon + 1h));
-    CHECK(store.put(event(1, 2, noon + 1h + 11min, 1h), noon + 1h + 11min));
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(1, telemetry);
+    REQUIRE(store.put(event(1, 1, noon, 3h), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(1, 2, noon + 3h, 1h), noon + 2h) == GuidePutResult::capacity_full);
+    REQUIRE(store.put(event(1, 1, noon + 1h, 10min), noon + 1h) == GuidePutResult::stored);
+    CHECK(store.put(event(1, 2, noon + 1h + 11min, 1h), noon + 1h + 11min) == GuidePutResult::stored);
     const auto kept = store.events();
     REQUIRE(kept.size() == 1);
     CHECK(kept[0].event == 2);
@@ -137,23 +145,25 @@ TEST_CASE("A full guide store re-arms its sweep after the wall clock moved backw
 
 TEST_CASE("A clock jump backwards retains running events and a day forward clears expired ones", "[application][guide][store]")
 {
-    GuideStore store(2);
-    REQUIRE(store.put(event(1, 1, noon, 3h), noon));
-    REQUIRE(store.put(event(1, 2, noon, 4h), noon));
-    CHECK_FALSE(store.put(event(1, 3, noon + 5h, 1h), noon + 2h));
-    CHECK_FALSE(store.put(event(1, 3, noon + 5h, 1h), noon + 1h));
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(2, telemetry);
+    REQUIRE(store.put(event(1, 1, noon, 3h), noon) == GuidePutResult::stored);
+    REQUIRE(store.put(event(1, 2, noon, 4h), noon) == GuidePutResult::stored);
+    CHECK(store.put(event(1, 3, noon + 5h, 1h), noon + 2h) == GuidePutResult::capacity_full);
+    CHECK(store.put(event(1, 3, noon + 5h, 1h), noon + 1h) == GuidePutResult::capacity_full);
     CHECK(store.size() == 2);
-    REQUIRE(store.put(event(1, 4, noon + 24h, 1h), noon + 24h));
+    REQUIRE(store.put(event(1, 4, noon + 24h, 1h), noon + 24h) == GuidePutResult::stored);
     CHECK(store.size() == 1);
     CHECK(store.events().front().event == 4);
 }
 
 TEST_CASE("A guide store never admits more than its capacity under 100000 distinct events", "[application][guide][store]")
 {
-    GuideStore store(5000);
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(5000, telemetry);
     std::size_t accepted = 0;
     for (std::uint32_t index = 0; index < 100'000; ++index) {
-        accepted += store.put(event(static_cast<std::uint16_t>(index / 50'000), static_cast<std::uint16_t>(index % 50'000), noon, 1h), noon);
+        accepted += store.put(event(static_cast<std::uint16_t>(index / 50'000), static_cast<std::uint16_t>(index % 50'000), noon, 1h), noon) == GuidePutResult::stored;
     }
     CHECK(accepted == 5000);
     CHECK(store.size() == 5000);
@@ -162,10 +172,11 @@ TEST_CASE("A guide store never admits more than its capacity under 100000 distin
 
 TEST_CASE("A guide store refuses durations beyond the DVB event range and overflowing end times", "[application][guide][store]")
 {
-    GuideStore store(8);
-    CHECK(store.put(event(1, 1, noon, 99h + 59min + 59s), noon));
-    CHECK_FALSE(store.put(event(1, 2, noon, 100h), noon));
-    CHECK_FALSE(store.put(event(1, 3, std::chrono::sys_seconds::max() - 1s, 2s), noon));
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(8, telemetry);
+    CHECK(store.put(event(1, 1, noon, 99h + 59min + 59s), noon) == GuidePutResult::stored);
+    CHECK(store.put(event(1, 2, noon, 100h), noon) == GuidePutResult::invalid);
+    CHECK(store.put(event(1, 3, std::chrono::sys_seconds::max() - 1s, 2s), noon) == GuidePutResult::invalid);
     CHECK(store.size() == 1);
 }
 
@@ -202,4 +213,43 @@ TEST_CASE("A lineup guide safely renders an empty document when its event source
     const OverflowEvents source;
     const auto document = LineupGuide(lineup, source).document();
     CHECK(document == "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"qvntuner\">\n</tv>\n");
+}
+
+TEST_CASE("Invalid and full guide events warn once each under concurrent arrivals; expiry stays silent", "[application][guide][store][outcomes]")
+{
+    class Reports final : public Telemetry {
+    public:
+        void report(TelemetryLevel level, std::string_view site, std::string_view) override
+        {
+            if (level != TelemetryLevel::warning) { ++wrong_level; }
+            if (site == "guide.invalid") { ++invalid; }
+            else if (site == "guide.capacity") { ++full; }
+            else { ++unexpected; }
+            if (store) { (void)store->size(); }
+        }
+        GuideStore* store = nullptr;
+        std::atomic<unsigned> invalid{0}, full{0}, unexpected{0}, wrong_level{0};
+    } reports;
+    GuideStore store(0, reports);
+    reports.store = &store;
+    CHECK(store.put(event(1, 1, noon - 2h, 1h), noon) == GuidePutResult::expired);
+    CHECK(reports.invalid == 0);
+    CHECK(reports.full == 0);
+    std::atomic<unsigned> wrong_outcomes{0};
+    {
+        std::vector<std::jthread> writers;
+        for (unsigned index = 0; index < 8; ++index) {
+            writers.emplace_back([&] {
+                for (unsigned attempt = 0; attempt < 50; ++attempt) {
+                    if (store.put(event(1, 1, noon, 0s), noon) != GuidePutResult::invalid) { ++wrong_outcomes; }
+                    if (store.put(event(1, 2, noon, 1h), noon) != GuidePutResult::capacity_full) { ++wrong_outcomes; }
+                }
+            });
+        }
+    }
+    CHECK(reports.invalid == 1);
+    CHECK(reports.full == 1);
+    CHECK(reports.wrong_level == 0);
+    CHECK(reports.unexpected == 0);
+    CHECK(wrong_outcomes == 0);
 }

@@ -191,10 +191,10 @@ std::expected<std::vector<ScannedService>, TunerError> services_of(Services outp
 
 void store_event(GuideStore& store, const qvn_td_event& event)
 {
-    store.put(GuideEvent{event.network, event.transport, domain::ServiceId(event.service), event.event,
+    static_cast<void>(store.put(GuideEvent{event.network, event.transport, domain::ServiceId(event.service), event.event,
         std::chrono::sys_seconds(std::chrono::seconds(event.starts)), std::chrono::seconds(event.lasts),
         as_string(event.title), as_string(event.description)},
-        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
+        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())));
 }
 
 void QVN_TD_CALL on_carrier(void* context, const qvn_td_carrier* carrier) noexcept

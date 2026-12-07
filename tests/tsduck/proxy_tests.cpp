@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 #include "adapters/tsduck/tsduck_backend.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
 #include <catch2/catch_test_macros.hpp>
@@ -72,7 +73,8 @@ TEST_CASE("A DLL-backed replay publishes whole packets and closes every reader o
     const auto utf8 = path.u8string();
     const adapters::TsFileBackend backend({std::string(utf8.begin(), utf8.end()), 100ms});
     application::PacketFanOut packets(1 << 20);
-    application::GuideStore events(100);
+    qvn::testing::RecordingTelemetry telemetry;
+    application::GuideStore events(100, telemetry);
     application::SignalBoard signal(1);
     auto factory = backend.reception(events, signal);
     auto stream = factory->stream(0, packets);

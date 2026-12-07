@@ -4,31 +4,39 @@
 
 namespace qvn::application {
 
-GuideStore::GuideStore(std::size_t capacity) : capacity_(capacity) {}
+GuideStore::GuideStore(std::size_t capacity, Telemetry& telemetry) : capacity_(capacity), telemetry_(telemetry) {}
 
-bool GuideStore::put(GuideEvent event, std::chrono::sys_seconds now)
+GuidePutResult GuideStore::put(GuideEvent event, std::chrono::sys_seconds now)
 {
     constexpr auto longest = std::chrono::hours(99) + std::chrono::minutes(59) + std::chrono::seconds(59);
     if (event.lasts <= std::chrono::seconds::zero() || event.lasts > longest
-        || event.starts > std::chrono::sys_seconds::max() - event.lasts || event.starts + event.lasts <= now) {
-        return false;
+        || event.starts > std::chrono::sys_seconds::max() - event.lasts) {
+        if (!invalid_reported_.test_and_set()) {
+            telemetry_.report(TelemetryLevel::warning, "guide.invalid", "Invalid guide event refused.");
+        }
+        return GuidePutResult::invalid;
     }
+    if (event.starts + event.lasts <= now) { return GuidePutResult::expired; }
 
     const Key key(event.original_network, event.transport_stream, event.service.value(), event.event);
-    const std::scoped_lock lock(mutex_);
+    std::unique_lock lock(mutex_);
     const auto kept = events_.find(key);
     if (kept != events_.end()) {
         kept->second = std::move(event);
-        return true;
+        return GuidePutResult::stored;
     }
     if (events_.size() >= capacity_) {
         sweep(now);
     }
     if (events_.size() >= capacity_) {
-        return false;
+        lock.unlock();
+        if (!capacity_reported_.test_and_set()) {
+            telemetry_.report(TelemetryLevel::warning, "guide.capacity", "Guide event capacity reached.");
+        }
+        return GuidePutResult::capacity_full;
     }
     events_.emplace(key, std::move(event));
-    return true;
+    return GuidePutResult::stored;
 }
 
 std::vector<GuideEvent> GuideStore::events() const

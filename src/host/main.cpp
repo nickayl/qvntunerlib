@@ -250,7 +250,7 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     SPDLOG_LOGGER_INFO(log, "The line-up holds {} channels.", channels);
 
     application::MultiplexSharing sharing(backend.tuners(), options->lock_wait);
-    application::GuideStore events(most_guide_events);
+    application::GuideStore events(most_guide_events, telemetry);
     application::SignalBoard signal(backend.tuners());
     const std::unique_ptr<application::ReceptionFactory> receptions = backend.reception(events, signal);
     const std::unique_ptr<application::DeviceInventory> inventory = backend.inventory();

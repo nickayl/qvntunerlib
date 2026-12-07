@@ -78,6 +78,7 @@ public:
     /// @brief Sets the delivery generation.
     /// @param generation The terrestrial generation.
     explicit TerrestrialParser(domain::TerrestrialGeneration generation) : generation_(generation) {}
+    /// @inheritdoc
     [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
         domain::Frequency carrier, std::span<const std::string_view> fields) const override
     {
@@ -107,6 +108,7 @@ private:
 /// @brief Parses cable carriers.
 class CableParser final : public CarrierParser {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
         domain::Frequency carrier, std::span<const std::string_view> fields) const override
     {
@@ -120,6 +122,7 @@ public:
 /// @brief Parses satellite carriers.
 class SatelliteParser final : public CarrierParser {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
         domain::Frequency carrier, std::span<const std::string_view> fields) const override
     {
@@ -135,6 +138,7 @@ public:
 /// @brief Parses ATSC carriers.
 class AtscParser final : public CarrierParser {
 public:
+    /// @inheritdoc
     [[nodiscard]] std::expected<std::shared_ptr<const domain::Multiplex>, CarrierError> parse(
         domain::Frequency carrier, std::span<const std::string_view> fields) const override
     {

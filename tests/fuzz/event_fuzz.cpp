@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 /// @file Fuzzes event sections with valid checksums.
 #include <algorithm>
 #include <chrono>
@@ -24,7 +25,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     ts::TSPacketVector packets;
     packetizer.getPackets(packets);
 
-    qvn::application::GuideStore store(64);
+    qvn::testing::RecordingTelemetry telemetry;
+
+    qvn::application::GuideStore store(64, telemetry);
     qvn::adapters::TsduckEventReader reader(store, [] { return std::chrono::sys_seconds{}; });
     for (const ts::TSPacket& packet : packets) {
         reader.read({packet.b, ts::PKT_SIZE});

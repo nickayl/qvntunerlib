@@ -158,7 +158,7 @@ private:
 
 TsduckEventReader::TsduckEventReader(application::GuideStore& events, std::function<std::chrono::sys_seconds()> clock)
     : TsduckEventReader([&events, clock = std::move(clock)](application::GuideEvent event) {
-        events.put(std::move(event), clock());
+        static_cast<void>(events.put(std::move(event), clock()));
     })
 {
 }

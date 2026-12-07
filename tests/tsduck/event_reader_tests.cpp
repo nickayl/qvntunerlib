@@ -1,3 +1,4 @@
+#include "../support/recording_telemetry.hpp"
 #include <chrono>
 #include <cstdint>
 #include <initializer_list>
@@ -98,7 +99,8 @@ private:
 
 std::vector<GuideEvent> read(const Bytes& packets, std::size_t capacity = 64)
 {
-    GuideStore store(capacity);
+    qvn::testing::RecordingTelemetry telemetry;
+    GuideStore store(capacity, telemetry);
     TsduckEventReader reader(store, [] { return noon; });
     reader.read(packets);
     return store.events();
@@ -174,7 +176,9 @@ TEST_CASE("A section whose checksum is wrong is passed over and the next whole o
     air.bytes[40] ^= 0x01;
     air.section(0x4E, 2, {event(2, {0x13, 0x00, 0x00}, {0x01, 0x00, 0x00}, short_event(text("Intero")))});
 
-    GuideStore store(8);
+    qvn::testing::RecordingTelemetry telemetry;
+
+    GuideStore store(8, telemetry);
     TsduckEventReader reader(store, [] { return noon; });
     reader.read(std::span(air.bytes).first(broken));
     CHECK(store.size() == 0);
