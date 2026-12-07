@@ -10,6 +10,7 @@ add_executable(qvn_unit_tests
     lcn_tests.cpp
     multiplex_sharing_tests.cpp
     no_dialogs.cpp
+    packet_fan_out_tests.cpp
     multiplex_tests.cpp
     plp_tests.cpp
     scan_use_case_tests.cpp)

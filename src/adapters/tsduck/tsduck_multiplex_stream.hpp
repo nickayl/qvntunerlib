@@ -1,0 +1,43 @@
+#pragma once
+
+#include <chrono>
+#include <expected>
+#include <string>
+#include <thread>
+
+#include "application/packet_fan_out.hpp"
+#include "application/tuner.hpp"
+
+namespace qvn::adapters {
+
+/// @brief Reads a whole multiplex from a tuner on a thread of its own and publishes its packets.
+class TsduckMultiplexStream final {
+public:
+    /// @brief Makes the stream of one device; nothing is opened until it starts.
+    /// @param device The device as TSDuck names it, such as ":0" for the first adapter.
+    /// @param lock_wait The longest wait for a lock.
+    /// @param packets Where the packets of the multiplex are published; closed when the stream ends.
+    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets);
+
+    /// @brief Stops reading and waits for the reading thread.
+    ~TsduckMultiplexStream();
+    TsduckMultiplexStream(const TsduckMultiplexStream&) = delete;
+    TsduckMultiplexStream& operator=(const TsduckMultiplexStream&) = delete;
+
+    /// @brief Locks the tuner to a multiplex and starts publishing its packets.
+    /// @param multiplex The multiplex to read; it must outlive the call alone.
+    /// @return Nothing once the tuner is locked, or why it did not lock. A lock lost later ends the stream,
+    /// which its readers see as the source ending.
+    [[nodiscard]] std::expected<void, application::TunerError> start(const domain::Multiplex& multiplex);
+
+    /// @brief Stops reading; the readers see the source ending. Does nothing when not started.
+    void stop();
+
+private:
+    std::string device_;
+    std::chrono::milliseconds lock_wait_;
+    application::PacketFanOut& packets_;
+    std::jthread reading_;
+};
+
+} // namespace qvn::adapters

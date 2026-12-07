@@ -4,7 +4,7 @@ if(NOT TSDuck_FOUND)
     return()
 endif()
 
-add_library(qvn_tsduck STATIC tsduck_tuner.cpp)
+add_library(qvn_tsduck STATIC tsduck_multiplex_stream.cpp tsduck_session.cpp tsduck_tuner.cpp)
 add_library(qvn::tsduck ALIAS qvn_tsduck)
 target_include_directories(qvn_tsduck PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(qvn_tsduck PUBLIC qvn::application PRIVATE TSDuck::tsduck)

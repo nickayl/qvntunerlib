@@ -8,15 +8,70 @@
 #include <thread>
 #include <vector>
 
+#include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "application/scan_use_case.hpp"
 
 using namespace qvn;
 
+namespace {
+
+// Reads a multiplex for some seconds and says how much arrived and whether it kept its sync.
+int stream(const char* device, const domain::Frequency frequency, int seconds)
+{
+    application::PacketFanOut packets(64 * 1024 * 1024);
+    const auto reader = packets.subscribe();
+    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets);
+    const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
+    if (const auto started = source.start(multiplex); !started) {
+        std::cout << "not started: " << application::code_of(started.error()) << '\n';
+        return 1;
+    }
+
+    std::uint64_t total = 0;
+    std::uint64_t lost_sync = 0;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (std::chrono::steady_clock::now() < until) {
+        const auto got = reader->read(std::chrono::milliseconds(500));
+        if (!got) {
+            if (got.error() != application::StreamEnd::idle) {
+                std::cout << "ended: " << application::code_of(got.error()) << '\n';
+                break;
+            }
+            continue;
+        }
+        for (std::size_t at = 0; at < got->size(); at += 188) {
+            lost_sync += (*got)[at] != 0x47 ? 1 : 0;
+        }
+        total += got->size();
+    }
+    source.stop();
+    std::cout << total << " bytes in " << seconds << " s, " << (total * 8 / static_cast<std::uint64_t>(seconds)) << " bit/s, "
+              << lost_sync << " packets without sync, " << (total % 188) << " bytes past a whole packet\n";
+    return total > 0 && lost_sync == 0 ? 0 : 1;
+}
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
+    if (argc == 5 && std::string_view(argv[1]) == "--stream") {
+        std::uint64_t hertz = 0;
+        int seconds = 0;
+        const std::string_view first(argv[3]);
+        const std::string_view second(argv[4]);
+        std::from_chars(first.data(), first.data() + first.size(), hertz);
+        std::from_chars(second.data(), second.data() + second.size(), seconds);
+        const auto frequency = domain::Frequency::from_hertz(hertz);
+        if (!frequency || seconds < 1 || seconds > 600) {
+            std::cerr << "usage: qvn_tuner_probe --stream <device> <hertz> <seconds 1-600>\n";
+            return 2;
+        }
+        return stream(argv[2], *frequency, seconds);
+    }
+
     if (argc < 3) {
-        std::cerr << "usage: qvn_tuner_probe <device> <hertz>...\n";
+        std::cerr << "usage: qvn_tuner_probe <device> <hertz>...\n       qvn_tuner_probe --stream <device> <hertz> <seconds>\n";
         return 2;
     }
 

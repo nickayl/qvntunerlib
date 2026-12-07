@@ -8,6 +8,8 @@
 
 namespace qvn::adapters {
 
+class TsduckSession;
+
 /// @brief Drives a tuner of the machine through TSDuck: BDA on Windows, the DVB API on Linux.
 /// @details On Windows the adapter is made, used and destroyed on one thread, which it initializes for COM.
 class TsduckTuner final : public application::Tuner {
@@ -32,9 +34,7 @@ public:
     [[nodiscard]] const std::string& last_failure() const noexcept;
 
 private:
-    class Session;
-
-    std::unique_ptr<Session> session_;
+    std::unique_ptr<TsduckSession> session_;
 };
 
 } // namespace qvn::adapters
