@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 
+#include "application/channel_streams.hpp"
 #include "application/lineup_source.hpp"
 #include "delivery/delivery_frontend.hpp"
 #include "delivery/hdhomerun_documents.hpp"
@@ -17,7 +18,8 @@ public:
     /// @param device The device; its base address is taken from each request, never from this value.
     /// @param lineup The line-up served, read at each request.
     /// @param logger The logger of the host.
-    HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup, std::shared_ptr<spdlog::logger> logger);
+    HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup, application::ChannelStreams& streams,
+        std::shared_ptr<spdlog::logger> logger);
 
     ~HdHomeRunFrontend() override;
 
@@ -34,6 +36,7 @@ private:
 
     DeviceIdentity device_;
     const application::LineupSource& lineup_;
+    application::ChannelStreams& streams_;
     HdHomeRunDocuments documents_;
 };
 

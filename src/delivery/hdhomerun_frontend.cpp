@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <chrono>
 #include <utility>
 
 namespace qvn::delivery {
@@ -10,12 +12,14 @@ namespace {
 
 constexpr auto json = "application/json";
 constexpr std::size_t longest_host = 255;
+constexpr auto transport_stream = "video/mp2t";
+constexpr std::chrono::milliseconds longest_read{1000};
 
 } // namespace
 
 HdHomeRunFrontend::HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup,
-    std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup)
+    application::ChannelStreams& streams, std::shared_ptr<spdlog::logger> logger)
+    : DeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup), streams_(streams)
 {
 }
 
@@ -46,6 +50,43 @@ void HdHomeRunFrontend::mount(httplib::Server& server)
     });
     server.Get("/lineup_status.json", [](const httplib::Request&, httplib::Response& response) {
         response.set_content(R"({"ScanInProgress":0,"ScanPossible":1,"Source":"Antenna","SourceList":["Antenna"]})", json);
+    });
+    server.Get(R"(/auto/v(\d{1,5}))", [this](const httplib::Request& request, httplib::Response& response) {
+        const std::string digits = request.matches[1];
+        std::uint32_t number = 0;
+        std::from_chars(digits.data(), digits.data() + digits.size(), number);
+        auto opened = streams_.open(number);
+        if (!opened) {
+            const bool unknown = opened.error() == application::ChannelOpenError::unknown_channel;
+            response.status = unknown ? httplib::StatusCode::NotFound_404 : httplib::StatusCode::ServiceUnavailable_503;
+            if (opened.error() == application::ChannelOpenError::tuner_busy) {
+                response.set_header("X-HDHomeRun-Error", "805 All Tuners In Use");
+            }
+            log().warn("Channel {} was not opened: {}.", number, application::code_of(opened.error()));
+            return;
+        }
+
+        log().info("Channel {} opened for a viewer.", number);
+        const auto stream = std::make_shared<std::unique_ptr<application::ChannelStream>>(std::move(*opened));
+        response.set_chunked_content_provider(
+            transport_stream,
+            [this, stream, number](std::size_t, httplib::DataSink& sink) {
+                auto bytes = (*stream)->read(longest_read);
+                if (bytes) {
+                    return sink.write(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+                }
+                if (bytes.error() == application::StreamEnd::idle) {
+                    return sink.is_writable();
+                }
+                log().info("Channel {} ended for a viewer: {}.", number, application::code_of(bytes.error()));
+                sink.done();
+                return true;
+            },
+            [this, stream, number](bool) {
+                // The tuner goes back when the answer ends, not when the connection does.
+                stream->reset();
+                log().debug("Channel {} released by a viewer.", number);
+            });
     });
 }
 

@@ -1,4 +1,8 @@
+#include <atomic>
+#include <chrono>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -26,6 +30,51 @@ public:
     std::vector<NumberedService> listed;
 };
 
+// Hands out the chunks a case queued, then the end it named.
+class QueuedStream final : public qvn::application::ChannelStream {
+public:
+    QueuedStream(std::deque<std::vector<std::uint8_t>> chunks, qvn::application::StreamEnd end, std::atomic<int>& open)
+        : chunks_(std::move(chunks)), end_(end), open_(open)
+    {
+        ++open_;
+    }
+
+    ~QueuedStream() override { --open_; }
+
+    std::expected<std::vector<std::uint8_t>, qvn::application::StreamEnd> read(std::chrono::milliseconds) override
+    {
+        if (chunks_.empty()) {
+            return std::unexpected(end_);
+        }
+        auto next = std::move(chunks_.front());
+        chunks_.pop_front();
+        return next;
+    }
+
+private:
+    std::deque<std::vector<std::uint8_t>> chunks_;
+    qvn::application::StreamEnd end_;
+    std::atomic<int>& open_;
+};
+
+class FakeStreams final : public qvn::application::ChannelStreams {
+public:
+    std::expected<std::unique_ptr<qvn::application::ChannelStream>, qvn::application::ChannelOpenError> open(std::uint32_t number) override
+    {
+        asked.push_back(number);
+        if (refusal) {
+            return std::unexpected(*refusal);
+        }
+        return std::make_unique<QueuedStream>(chunks, end, open_streams);
+    }
+
+    std::vector<std::uint32_t> asked;
+    std::optional<qvn::application::ChannelOpenError> refusal;
+    std::deque<std::vector<std::uint8_t>> chunks;
+    qvn::application::StreamEnd end = qvn::application::StreamEnd::source_ended;
+    std::atomic<int> open_streams{0};
+};
+
 struct Rig {
     Rig()
     {
@@ -37,7 +86,8 @@ struct Rig {
     std::shared_ptr<spdlog::logger> logger =
         std::make_shared<spdlog::logger>("test", std::make_shared<spdlog::sinks::ostream_sink_mt>(written));
     FixedLineup lineup;
-    HdHomeRunFrontend frontend{DeviceIdentity{"10AB12CD", "Quven tuner", "", 1}, lineup, logger};
+    FakeStreams streams;
+    HdHomeRunFrontend frontend{DeviceIdentity{"10AB12CD", "Quven tuner", "", 1}, lineup, streams, logger};
 };
 
 } // namespace
@@ -140,4 +190,103 @@ TEST_CASE("Each request is logged at debug with its status", "[delivery][fronten
     rig.frontend.stop();
 
     CHECK_THAT(rig.written.str(), ContainsSubstring("[debug] HDHomeRun GET /discover.json -> 200"));
+}
+TEST_CASE("A channel is streamed as a transport stream until its source ends, and the tuner is given back", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    rig.streams.chunks = {std::vector<std::uint8_t>(188, 0x47), std::vector<std::uint8_t>(376, 0x11)};
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+
+    const auto answer = client.Get("/auto/v7");
+
+    REQUIRE(answer);
+    CHECK(answer->status == 200);
+    CHECK(answer->get_header_value("Content-Type") == "video/mp2t");
+    CHECK(answer->body == std::string(188, '\x47') + std::string(376, '\x11'));
+    CHECK(rig.streams.asked == std::vector<std::uint32_t>{7});
+    CHECK(rig.streams.open_streams == 0);
+}
+
+TEST_CASE("A channel whose tuners are all held is refused as an HDHomeRun refuses it", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    rig.streams.refusal = qvn::application::ChannelOpenError::tuner_busy;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+
+    const auto answer = client.Get("/auto/v1");
+
+    REQUIRE(answer);
+    CHECK(answer->status == 503);
+    CHECK(answer->get_header_value("X-HDHomeRun-Error") == "805 All Tuners In Use");
+    CHECK_THAT(rig.written.str(), ContainsSubstring("tuner.busy"));
+}
+
+TEST_CASE("A channel the line-up does not hold is not found, and one without signal is unavailable", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+
+    rig.streams.refusal = qvn::application::ChannelOpenError::unknown_channel;
+    const auto unknown = client.Get("/auto/v999");
+    rig.streams.refusal = qvn::application::ChannelOpenError::no_signal;
+    const auto silent = client.Get("/auto/v1");
+
+    REQUIRE(unknown);
+    CHECK(unknown->status == 404);
+    REQUIRE(silent);
+    CHECK(silent->status == 503);
+    CHECK(silent->get_header_value("X-HDHomeRun-Error").empty());
+}
+
+TEST_CASE("An address that names no channel number never reaches the tuner", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+
+    for (const char* path : {"/auto/v", "/auto/v-1", "/auto/v1x", "/auto/v123456", "/auto/v1/..", "/auto/1"}) {
+        const auto answer = client.Get(path);
+        REQUIRE(answer);
+        CHECK(answer->status == 404);
+    }
+
+    CHECK(rig.streams.asked.empty());
+}
+
+TEST_CASE("A viewer who leaves an idle channel gives the tuner back", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    rig.streams.chunks = {std::vector<std::uint8_t>(188, 0x47)};
+    rig.streams.end = qvn::application::StreamEnd::idle;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    {
+        httplib::Client client("127.0.0.1", port);
+        const auto answer = client.Get("/auto/v1", [](const char*, std::size_t) { return false; });
+        CHECK_FALSE(answer);
+    }
+
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (rig.streams.open_streams != 0 && std::chrono::steady_clock::now() < until) {
+        std::this_thread::yield();
+    }
+    CHECK(rig.streams.open_streams == 0);
+}
+
+TEST_CASE("A viewer cut off for being slow sees the stream end", "[delivery][frontend][stream]")
+{
+    Rig rig;
+    rig.streams.chunks = {std::vector<std::uint8_t>(188, 0x47)};
+    rig.streams.end = qvn::application::StreamEnd::too_slow;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+
+    const auto answer = client.Get("/auto/v1");
+
+    REQUIRE(answer);
+    CHECK(answer->body.size() == 188);
+    CHECK_THAT(rig.written.str(), ContainsSubstring("stream.too_slow"));
+    CHECK(rig.streams.open_streams == 0);
 }
