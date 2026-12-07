@@ -54,6 +54,7 @@ void ScanJob::run(std::stop_token stop, Lease<ScanClaim> lease)
                 status_.services = step.services;
             },
             [&stop, &lease] { return stop.stop_requested() || lease.revoked(); });
+        report.interrupted = report.interrupted || stop.stop_requested() || lease.revoked();
     }
 
     // The tuner is closed before another holder is given it.

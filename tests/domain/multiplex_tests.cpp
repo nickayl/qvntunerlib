@@ -57,3 +57,15 @@ TEST_CASE("A first-generation multiplex names no pipe, and pipe zero is a pipe",
     CHECK_FALSE(TerrestrialMultiplex(carrier, 8'000'000, std::nullopt).plp().has_value());
     CHECK(TerrestrialMultiplex(carrier, 8'000'000, Plp::from(0).value()).plp().has_value());
 }
+TEST_CASE("A second-generation terrestrial carrier need not select a pipe", "[domain][multiplex]")
+{
+    const auto carrier = Frequency::from_hertz(498'000'000).value();
+    const TerrestrialMultiplex first(carrier, 8'000'000, std::nullopt);
+    const TerrestrialMultiplex second(carrier, 8'000'000, std::nullopt, TerrestrialGeneration::second);
+    const TerrestrialMultiplex selected(carrier, 8'000'000, Plp::from(0).value(), TerrestrialGeneration::first);
+    CHECK(first.generation() == TerrestrialGeneration::first);
+    CHECK(second.generation() == TerrestrialGeneration::second);
+    CHECK_FALSE(second.plp());
+    CHECK(selected.generation() == TerrestrialGeneration::second);
+    CHECK(selected.plp()->value() == 0);
+}

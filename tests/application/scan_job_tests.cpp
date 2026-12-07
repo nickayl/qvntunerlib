@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <optional>
 #include <semaphore>
@@ -38,6 +39,9 @@ struct Script {
     std::counting_semaphore<8> tuning{0};
     std::optional<TunerError> refusal;
     bool silent = false;
+    bool hold_final_read = false;
+    std::binary_semaphore final_reading{0};
+    std::binary_semaphore may_read{0};
 };
 
 class ScriptedTuner final : public Tuner {
@@ -60,6 +64,10 @@ public:
 
     std::expected<std::vector<ScannedService>, TunerError> read_services() override
     {
+        if (script_.hold_final_read && hertz_ == 546000000) {
+            script_.final_reading.release();
+            script_.may_read.acquire();
+        }
         if (script_.silent) {
             return std::vector<ScannedService>{};
         }
@@ -76,7 +84,7 @@ struct Fixture {
     Script script;
     ChannelNumbering numbering;
     ScanUseCase use_case{numbering, [] {}};
-    MultiplexSharing sharing{1};
+    MultiplexSharing sharing{1, std::chrono::milliseconds(200)};
     Lineup lineup;
     ScanJob job{use_case, sharing, lineup, two_carriers(),
         [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }};
@@ -159,9 +167,14 @@ TEST_CASE("A recording takes the tuner from a scan, which stops and keeps the li
         std::this_thread::sleep_for(1ms);
     }
 
-    const auto recording = fixture.sharing.lease<RecordingClaim>(key(546'000'000));
+    auto requested = std::async(std::launch::async, [&fixture] {
+        return fixture.sharing.lease<RecordingClaim>(key(546'000'000));
+    });
+    const auto waiting = requested.wait_for(30ms);
     fixture.script.may_tune.release(2);
+    const auto recording = requested.get();
     const ScanStatus status = fixture.ended();
+    CHECK(waiting == std::future_status::timeout);
 
     REQUIRE(recording.has_value());
     CHECK(status.outcome == ScanOutcome::interrupted);
@@ -207,4 +220,25 @@ TEST_CASE("Destroying the job during a scan stops it after its carrier", "[appli
     CHECK(script.tunes == 1);
     CHECK(script.alive == 0);
     CHECK(fixture.lineup.services().empty());
+}
+
+TEST_CASE("A recording revoking the final service read interrupts rather than publishing a partial scan", "[application][scan][job]")
+{
+    Fixture fixture;
+    REQUIRE(fixture.job.start().has_value());
+    fixture.ended();
+    const auto old_count = fixture.lineup.services().size();
+    fixture.script.hold_final_read = true;
+    REQUIRE(fixture.job.start().has_value());
+    fixture.script.final_reading.acquire();
+    auto requested = std::async(std::launch::async, [&fixture] {
+        return fixture.sharing.lease<RecordingClaim>(key(546'000'000));
+    });
+    const auto waiting = requested.wait_for(30ms);
+    fixture.script.may_read.release();
+    const auto recording = requested.get();
+    CHECK(waiting == std::future_status::timeout);
+    REQUIRE(recording);
+    CHECK(fixture.ended().outcome == ScanOutcome::interrupted);
+    CHECK(fixture.lineup.services().size() == old_count);
 }

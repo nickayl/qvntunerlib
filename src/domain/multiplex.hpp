@@ -111,15 +111,26 @@ private:
     Frequency frequency_;
 };
 
+/// @brief Names the generation of a terrestrial broadcast.
+enum class TerrestrialGeneration {
+    /// @brief DVB-T.
+    first,
+    /// @brief DVB-T2, optionally naming a pipe.
+    second,
+};
+
 /// @brief Represents a DVB-T or DVB-T2 multiplex.
 class TerrestrialMultiplex final : public Multiplex {
 public:
     /// @brief Makes a terrestrial multiplex.
     /// @param frequency The carrier frequency.
     /// @param bandwidth_hertz The channel bandwidth in hertz.
-    /// @param plp The pipe of a second-generation multiplex, or none for the first generation.
-    TerrestrialMultiplex(Frequency frequency, std::uint32_t bandwidth_hertz, std::optional<Plp> plp) noexcept
-        : Multiplex(frequency), bandwidth_hertz_(bandwidth_hertz), plp_(plp)
+    /// @param plp The selected pipe, or none for automatic selection.
+    /// @param generation The generation; a selected pipe always implies DVB-T2.
+    TerrestrialMultiplex(Frequency frequency, std::uint32_t bandwidth_hertz, std::optional<Plp> plp,
+        TerrestrialGeneration generation = TerrestrialGeneration::first) noexcept
+        : Multiplex(frequency), bandwidth_hertz_(bandwidth_hertz), plp_(plp),
+          generation_(plp ? TerrestrialGeneration::second : generation)
     {
     }
 
@@ -128,8 +139,11 @@ public:
     [[nodiscard]] std::uint32_t bandwidth_hertz() const noexcept { return bandwidth_hertz_; }
 
     /// @brief Gets the pipe a second-generation multiplex is read from.
-    /// @return The pipe, or none for a first-generation multiplex.
+    /// @return The pipe, or none when not selected.
     [[nodiscard]] std::optional<Plp> plp() const noexcept { return plp_; }
+
+    /// @brief Gets whether the multiplex is DVB-T or DVB-T2.
+    [[nodiscard]] TerrestrialGeneration generation() const noexcept { return generation_; }
 
 protected:
     void dispatch_to(const DispatchBase& dispatch) const override { dispatch.on(*this); }
@@ -137,6 +151,7 @@ protected:
 private:
     std::uint32_t bandwidth_hertz_;
     std::optional<Plp> plp_;
+    TerrestrialGeneration generation_;
 };
 
 /// @brief Represents a DVB-C multiplex.
