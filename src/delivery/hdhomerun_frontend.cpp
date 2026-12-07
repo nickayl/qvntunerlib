@@ -72,7 +72,7 @@ bool valid_authority(std::string_view host)
 
 HdHomeRunFrontend::HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup,
     application::ChannelStreams& streams, application::RecordingLeases& recordings, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup), streams_(streams), recordings_(recordings)
+    : HttpDeliveryFrontend(std::move(logger)), device_(std::move(device)), lineup_(lineup), streams_(streams), recordings_(recordings)
 {
 }
 

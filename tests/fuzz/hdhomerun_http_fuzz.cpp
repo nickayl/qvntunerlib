@@ -7,7 +7,7 @@ using namespace qvn::delivery::testing;
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size)
 {
-    if (size > DeliveryFrontend::largest_body + 8192) {
+    if (size > HttpDeliveryFrontend::largest_body + 8192) {
         return 0;
     }
     struct Rig {

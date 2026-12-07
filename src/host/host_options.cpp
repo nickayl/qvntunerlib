@@ -50,10 +50,10 @@ template <typename Number>
     return false;
 }
 
-constexpr std::array<std::string_view, 13> value_options{
+constexpr std::array<std::string_view, 15> value_options{
     "--carrier", "--emulate", "--backend", "--device", "--listen", "--port", "--api-port", "--guide-seconds",
-    "--device-id", "--name", "--child", "--data", "--lock-wait-ms"};
-constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discovery", "--verbose", "--no-verbose"};
+    "--device-id", "--name", "--child", "--data", "--lock-wait-ms", "--satip-port", "--satip-description-port"};
+constexpr std::array<std::string_view, 6> switches{"--discovery", "--no-discovery", "--verbose", "--no-verbose", "--satip", "--no-satip"};
 
 [[nodiscard]] bool known_option(std::string_view value)
 {
@@ -68,6 +68,10 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
         const std::string_view option = arguments[at];
         if (option == "--discovery" || option == "--no-discovery") {
             options.discovery = option == "--discovery";
+            continue;
+        }
+        if (option == "--satip" || option == "--no-satip") {
+            options.satip = option == "--satip";
             continue;
         }
         if (option == "--verbose" || option == "--no-verbose") {
@@ -133,6 +137,16 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
                 return std::unexpected(refused);
             }
             options.api_port = *port;
+        } else if (option == "--satip-port" || option == "--satip-description-port") {
+            const auto port = whole<std::uint16_t>(value);
+            if (!port || *port == 0) {
+                return std::unexpected(refused);
+            }
+            if (option == "--satip-port") {
+                options.satip_port = *port;
+            } else {
+                options.satip_description_port = *port;
+            }
         } else if (option == "--guide-seconds") {
             const auto seconds = whole<std::uint16_t>(value);
             if (!seconds || *seconds > longest_guide_listen) {
@@ -188,6 +202,7 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
     if (options.parent != 0) {
         options.listen = "127.0.0.1";
         options.discovery = false;
+        options.satip = false;
         options.port = 0;
         options.api_port = 0;
     } else if (options.port == 0) {
@@ -196,6 +211,11 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
         return std::unexpected("not a value of --api-port: 0");
     } else if (options.port == options.api_port) {
         return std::unexpected("--port and --api-port name one port");
+    }
+    if (options.satip && (options.satip_port == options.port || options.satip_port == options.api_port ||
+        options.satip_description_port == options.port || options.satip_description_port == options.api_port ||
+        options.satip_port == options.satip_description_port)) {
+        return std::unexpected("SAT>IP ports must be distinct from each other and the HTTP ports");
     }
     return options;
 }
@@ -246,7 +266,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
         }
         std::string option = "--" + std::string(key);
         std::vector<std::string_view> tokens;
-        if (key == "discovery" || key == "verbose") {
+        if (key == "discovery" || key == "verbose" || key == "satip") {
             if (value == "false") {
                 option = "--no-" + std::string(key);
             } else if (value != "true") {

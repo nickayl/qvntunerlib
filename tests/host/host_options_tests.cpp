@@ -255,3 +255,25 @@ TEST_CASE("Host carrier grammar preserves delivery parameters and rejects a malf
     CHECK(reader.read(*candidates[4]).delivery == qvn::application::MultiplexDelivery::atsc);
     CHECK_THAT(read({"--carrier", "t2:546000000:8000000:256"}).error(), ContainsSubstring("--carrier"));
 }
+
+TEST_CASE("SAT>IP is opt-in, has a distinct port, and cannot be enabled in child mode", "[host][options]")
+{
+    const auto defaults = read({});
+    REQUIRE(defaults);
+    CHECK_FALSE(defaults->satip);
+    CHECK(defaults->satip_port == 8554);
+    CHECK(defaults->satip_description_port == 8555);
+    const auto enabled = HostOptionsReader().read(std::vector<std::string_view>{}, "satip=true\nsatip-port=9554\n");
+    REQUIRE(enabled);
+    CHECK(enabled->satip);
+    CHECK(enabled->satip_port == 9554);
+    CHECK_FALSE(read({"--satip", "--satip-port", "5004"}));
+    CHECK_FALSE(read({"--satip", "--satip-port", "0"}));
+    CHECK_FALSE(read({"--satip", "--satip-description-port", "8554"}));
+    const auto child = read({"--satip", "--child", "1"});
+    REQUIRE(child);
+    CHECK_FALSE(child->satip);
+    const auto disabled = read({"--satip", "--no-satip"});
+    REQUIRE(disabled);
+    CHECK_FALSE(disabled->satip);
+}

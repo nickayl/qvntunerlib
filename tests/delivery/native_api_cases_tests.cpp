@@ -121,13 +121,18 @@ TEST_CASE("The shared cases state this build's version of the interface and its 
     Served served("", 1);
 
     CHECK(shared.at("api").get<int>() == NativeApiFrontend::version);
-    CHECK(served.get(shared.at("health").at("path")) == shared.at("health").at("body").get<std::string>());
+    const auto expected_health = [](const nlohmann::json& row) {
+        auto body = nlohmann::json::parse(row.at("body").get<std::string>());
+        body["version"] = NativeApiFrontend::product_version;
+        return body;
+    };
+    CHECK(nlohmann::json::parse(served.get(shared.at("health").at("path"))) == expected_health(shared.at("health")));
     const std::array origins{LineupOrigin::empty, LineupOrigin::restored, LineupOrigin::scanned};
     const auto& health = shared.at("healthOrigins");
     REQUIRE(health.size() == origins.size());
     for (std::size_t index = 0; index < origins.size(); ++index) {
         served.lineup.state = origins[index];
-        CHECK(served.get(shared.at("health").at("path")) == health[index].at("body").get<std::string>());
+        CHECK(nlohmann::json::parse(served.get(shared.at("health").at("path"))) == expected_health(health[index]));
     }
 }
 

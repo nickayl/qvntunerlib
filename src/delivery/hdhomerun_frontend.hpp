@@ -13,7 +13,7 @@
 namespace qvn::delivery {
 
 /// @brief Answers an HDHomeRun client: the device, its line-up and its scan status.
-class HdHomeRunFrontend final : public DeliveryFrontend {
+class HdHomeRunFrontend final : public HttpDeliveryFrontend {
 public:
     /// @brief Makes the frontend of one emulated device.
     /// @param device The device; its base address is taken from each request, never from this value.

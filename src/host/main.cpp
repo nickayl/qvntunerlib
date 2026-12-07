@@ -10,7 +10,6 @@
 #include <format>
 #include <iostream>
 #include <memory>
-#include <set>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -27,6 +26,11 @@
 #include "application/tuned_channel_streams.hpp"
 #include "delivery/hdhomerun_discovery_responder.hpp"
 #include "delivery/hdhomerun_frontend.hpp"
+#if defined(QVN_HAS_SATIP_FRONTEND)
+#include "delivery/satip_frontend.hpp"
+#include "delivery/satip_announcement.hpp"
+#include "delivery/satip_description_frontend.hpp"
+#endif
 #include "delivery/system_recording_lease_ids.hpp"
 #include "host/backend_catalogue.hpp"
 #include "host/file_lineup_persistence.hpp"
@@ -246,6 +250,36 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
         SPDLOG_LOGGER_ERROR(log, "The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;
     }
+#if defined(QVN_HAS_SATIP_FRONTEND)
+    delivery::SatIpFrontend satip(streams, signal, log);
+    std::optional<delivery::SatIpDeviceDescription> satip_description;
+    std::unique_ptr<delivery::SatIpDescriptionFrontend> satip_http;
+    std::optional<std::uint16_t> satip_http_port;
+    if (options->satip) {
+        const auto rtsp_port = satip.start(options->listen, options->satip_port);
+        if (!rtsp_port) {
+            SPDLOG_LOGGER_ERROR(log, "The SAT>IP frontend could not be served: {}.", delivery::code_of(rtsp_port.error()));
+            return 1;
+        }
+        satip_description = delivery::SatIpDeviceDescription::make(options->device_id, *rtsp_port, *options->carrier_plan, backend.tuners());
+        if (!satip_description) {
+            SPDLOG_LOGGER_ERROR(log, "The SAT>IP frontend has no supported carrier plan.");
+            return 2;
+        }
+        satip_http = std::make_unique<delivery::SatIpDescriptionFrontend>(*satip_description, log);
+        const auto description_port = satip_http->start(options->listen, options->satip_description_port);
+        if (!description_port) {
+            SPDLOG_LOGGER_ERROR(log, "The SAT>IP description could not be served: {}.", delivery::code_of(description_port.error()));
+            return 1;
+        }
+        satip_http_port = *description_port;
+    }
+#else
+    if (options->satip) {
+        SPDLOG_LOGGER_ERROR(log, "This build does not contain the SAT>IP frontend.");
+        return 2;
+    }
+#endif
     delivery::HdHomeRunFrontend frontend(
         delivery::DeviceIdentity{std::format("{:08X}", options->device_id), options->name, "", backend.tuners()}, lineup, streams, streams, log);
     const auto port = frontend.start(options->listen, options->port);
@@ -259,6 +293,15 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
         SPDLOG_LOGGER_WARN(log, "Discovery is off: clients add the device by its address.");
     }
 
+#if defined(QVN_HAS_SATIP_FRONTEND)
+    std::optional<delivery::SatIpAnnouncement> satip_announcement;
+    if (satip_description && satip_http_port && options->discovery) {
+        satip_announcement.emplace(*satip_description, options->listen, *satip_http_port);
+        if (!satip_announcement->started()) {
+            SPDLOG_LOGGER_WARN(log, "SAT>IP discovery is off: clients add the device by its address.");
+        }
+    }
+#endif
     lifecycle.ready(application::ReadyNotice{delivery::NativeApiFrontend::version, *port, *api_port});
     if (service && !lifecycle.stop_requested()) {
         if (const auto started = scans.start(); !started) {
@@ -277,6 +320,10 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
 int main(int argc, char* argv[])
 {
     const std::vector<std::string_view> arguments(argv + (argc > 0 ? 1 : 0), argv + argc);
+    if (arguments.size() == 1 && arguments.front() == "--version") {
+        std::cout << "qvntuner " << delivery::NativeApiFrontend::product_version << '\n';
+        return 0;
+    }
     const auto command = host::ServiceCommandReader().read(arguments);
     if (!command) {
         std::cerr << command.error() << '\n';

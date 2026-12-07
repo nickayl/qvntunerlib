@@ -14,7 +14,7 @@ namespace qvn::delivery::testing {
 /// @brief Runs the actual configured route handlers without opening any network socket.
 class FrontendProbe final {
 public:
-    explicit FrontendProbe(DeliveryFrontend& frontend) { frontend.configure(server_); }
+    explicit FrontendProbe(HttpDeliveryFrontend& frontend) { frontend.configure(server_); }
 
     void exercise(std::span<const std::uint8_t> request)
     {

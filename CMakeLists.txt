@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.31)
-project(qvntuner VERSION 0.1.0 LANGUAGES CXX)
+project(qvntuner VERSION 0.2.0 LANGUAGES CXX)
 
 # GCC is the reference compiler and takes C++26; MSVC names no such dialect and takes its latest.
 if(MSVC)

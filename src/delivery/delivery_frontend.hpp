@@ -36,13 +36,10 @@ enum class FrontendError {
     return "frontend.unknown";
 }
 
-/// @brief Serves one protocol over HTTP: the base binds, bounds and logs, a leaf mounts its routes.
+/// @brief Serves a protocol through a common, non-overridable lifecycle.
 class DeliveryFrontend {
 public:
-    /// @brief The largest request body any frontend reads.
-    static constexpr std::size_t largest_body = 64 * 1024;
-
-    virtual ~DeliveryFrontend();
+    virtual ~DeliveryFrontend() = default;
     DeliveryFrontend(const DeliveryFrontend&) = delete;
     DeliveryFrontend& operator=(const DeliveryFrontend&) = delete;
 
@@ -64,6 +61,30 @@ protected:
     /// @return A short constant name.
     [[nodiscard]] virtual std::string_view name() const = 0;
 
+    /// @brief Gets the logger of the host.
+    /// @return The logger.
+    [[nodiscard]] spdlog::logger& log() const noexcept { return *logger_; }
+
+    /// @brief Binds and starts the protocol transport.
+    [[nodiscard]] virtual std::expected<std::uint16_t, FrontendError> bind(const std::string& host, std::uint16_t port) = 0;
+    /// @brief Stops the protocol transport.
+    virtual void shutdown() = 0;
+
+private:
+    std::shared_ptr<spdlog::logger> logger_;
+    bool started_ = false;
+};
+
+/// @brief Serves bounded HTTP routes on a private HTTP server.
+class HttpDeliveryFrontend : public DeliveryFrontend {
+public:
+    /// @brief The largest request body any HTTP frontend reads.
+    static constexpr std::size_t largest_body = 64 * 1024;
+    ~HttpDeliveryFrontend() override;
+
+protected:
+    using DeliveryFrontend::DeliveryFrontend;
+
     /// @brief Mounts the routes of the protocol.
     /// @param server The server to mount them on.
     virtual void mount(httplib::Server& server) = 0;
@@ -73,18 +94,13 @@ protected:
     /// @return A fixed route name, never its arguments.
     [[nodiscard]] virtual std::string_view log_route(const httplib::Request& request) const = 0;
 
-    /// @brief Gets the logger of the host.
-    /// @return The logger.
-    [[nodiscard]] spdlog::logger& log() const noexcept { return *logger_; }
-
 private:
-    /// @brief Allows the in-process fuzz harness to configure real routes.
     friend class testing::FrontendProbe;
     void configure(httplib::Server& server);
-    std::shared_ptr<spdlog::logger> logger_;
+    [[nodiscard]] std::expected<std::uint16_t, FrontendError> bind(const std::string& host, std::uint16_t port) override;
+    void shutdown() override;
     std::unique_ptr<httplib::Server> server_;
     std::jthread serving_;
-
 };
 
 } // namespace qvn::delivery

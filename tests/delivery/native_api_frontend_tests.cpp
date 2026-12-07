@@ -1,3 +1,4 @@
+#include <format>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -102,7 +103,7 @@ TEST_CASE("The native interface answers its health and nothing outside its versi
 
     const auto health = client.Get("/api/v1/health");
     REQUIRE(health);
-    CHECK(health->body == R"({"status":"ok","api":1,"lineup":"empty"})");
+    CHECK(health->body == std::format(R"({{"status":"ok","api":1,"lineup":"empty","version":"{}"}})", NativeApiFrontend::product_version));
     for (const char* path : {"/api/v2/guide.xml", "/guide.xml", "/api/v1/guide.xml/", "/api/v1/GUIDE.XML", "/discover.json"}) {
         const auto other = client.Get(path);
         REQUIRE(other);

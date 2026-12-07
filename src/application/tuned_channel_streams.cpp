@@ -102,12 +102,15 @@ public:
                 return std::unexpected(StreamEnd::source_ended);
             }
             const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now());
-            const auto packets = reader_->read(std::max(left, std::chrono::milliseconds::zero()));
+            auto packets = reader_->read(std::max(left, std::chrono::milliseconds::zero()));
             if (revoked()) {
                 return std::unexpected(StreamEnd::source_ended);
             }
             if (!packets) {
                 return std::unexpected(packets.error());
+            }
+            if (!filter_) {
+                return std::move(*packets);
             }
             filter_->filter(*packets, kept);
             if (!kept.empty()) {
@@ -162,7 +165,7 @@ std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStre
         return std::unexpected(ChannelOpenError::tuner_busy);
     }
 
-    auto reception = receive(*channel, lease->tuner());
+    auto reception = receive(*channel->carrier, lease->tuner());
     if (!reception) {
         return std::unexpected(reception.error());
     }
@@ -171,6 +174,22 @@ std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStre
         return std::unexpected(ChannelOpenError::failed);
     }
     return std::make_unique<Stream>(*this, std::move(*lease), std::move(*reception), std::move(filter));
+}
+
+std::expected<MultiplexView, ChannelOpenError> TunedChannelStreams::open_multiplex(const domain::Multiplex& multiplex)
+{
+    const std::scoped_lock lock(mutex_);
+    expire();
+    auto lease = sharing_.lease<ViewerClaim>(MultiplexKeyReader().read(multiplex));
+    if (!lease) {
+        return std::unexpected(ChannelOpenError::tuner_busy);
+    }
+    const auto tuner = lease->tuner();
+    auto reception = receive(multiplex, tuner);
+    if (!reception) {
+        return std::unexpected(reception.error());
+    }
+    return MultiplexView{std::make_unique<Stream>(*this, std::move(*lease), std::move(*reception), nullptr), tuner};
 }
 
 std::expected<RecordingLease, ChannelOpenError> TunedChannelStreams::take(std::uint32_t number)
@@ -240,7 +259,7 @@ std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStre
     if (recording->info.channel != number) {
         return std::unexpected(ChannelOpenError::lease_channel_mismatch);
     }
-    auto reception = receive(recording->channel, recording->info.tuner);
+    auto reception = receive(*recording->channel.carrier, recording->info.tuner);
     if (!reception) {
         return std::unexpected(reception.error());
     }
@@ -254,10 +273,10 @@ std::expected<std::unique_ptr<ChannelStream>, ChannelOpenError> TunedChannelStre
     return stream;
 }
 
-std::expected<std::shared_ptr<TunedChannelStreams::Reception>, ChannelOpenError> TunedChannelStreams::receive(const Channel& channel,
+std::expected<std::shared_ptr<TunedChannelStreams::Reception>, ChannelOpenError> TunedChannelStreams::receive(const domain::Multiplex& multiplex,
     std::size_t tuner)
 {
-    const auto key = MultiplexKeyReader().read(*channel.carrier);
+    const auto key = MultiplexKeyReader().read(multiplex);
     stop_previous(tuner, key);
     if (receptions_.size() <= tuner) {
         receptions_.resize(tuner + 1);
@@ -267,7 +286,7 @@ std::expected<std::shared_ptr<TunedChannelStreams::Reception>, ChannelOpenError>
     }
     auto reception = std::make_shared<Reception>(key, viewer_backlog_);
     reception->stream = factory_.stream(tuner, reception->packets);
-    if (const auto started = reception->stream->start(*channel.carrier); !started) {
+    if (const auto started = reception->stream->start(multiplex); !started) {
         return std::unexpected(refusal_of(started.error()));
     }
     receptions_[tuner] = reception;

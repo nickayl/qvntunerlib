@@ -275,7 +275,7 @@ TEST_CASE("Both local HTTP frontends reject a request outside their size and syn
     httplib::Client api("127.0.0.1", rig.api_port);
     const auto oversized = api.Post("/api/v1/recordings/leases",
         httplib::Headers{{"Authorization", "Bearer " + std::string(token)}},
-        std::string(DeliveryFrontend::largest_body + 1, 'x'), "application/json");
+        std::string(HttpDeliveryFrontend::largest_body + 1, 'x'), "application/json");
     REQUIRE(oversized);
     CHECK(oversized->status == 413);
     CHECK_FALSE(rig.recordings.held);

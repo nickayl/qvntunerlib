@@ -3,6 +3,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "application/device_inventory.hpp"
 #include "application/guide_source.hpp"
@@ -15,10 +16,12 @@
 namespace qvn::delivery {
 
 /// @brief Serves the interface of the device that is its own: health, devices, line-up, guide, scans and signal.
-class NativeApiFrontend final : public DeliveryFrontend {
+class NativeApiFrontend final : public HttpDeliveryFrontend {
 public:
     /// @brief The version of the interface, which every path carries.
     static constexpr int version = 1;
+    /// @brief The independently versioned native product.
+    static constexpr std::string_view product_version = QVN_VERSION;
 
     /// @brief Initializes the frontend.
     /// @param guide The guide served; it outlives this object.

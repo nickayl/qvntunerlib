@@ -4,7 +4,7 @@ Served by `NativeApiFrontend`; every path starts with `/api/v1`. JSON is UTF-8; 
 
 | Method and path | Answer | Refusals |
 |---|---|---|
-| `GET /health` | `{"status":"ok","api":1,"lineup":"<origin>"}`; origin `empty`, `restored`, or `scanned` | |
+| `GET /health` | `{"status":"ok","api":1,"lineup":"<origin>","version":"<SemVer>"}`; origin `empty`, `restored`, or `scanned`; product version is independent of API version | |
 | `GET /devices` | `[{"name","detail","systems":[...],"vendorId","productId"}]; IDs are four lowercase hexadecimal digits or null`, as the machine has them now | |
 | `GET /lineup` | `[{"number","name","originalNetwork","transportStream","service"}]` | |
 | `GET /guide.xml` | XMLTV; channel ids are the line-up numbers | |

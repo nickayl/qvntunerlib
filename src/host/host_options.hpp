@@ -37,6 +37,12 @@ struct HostOptions {
     std::chrono::milliseconds lock_wait{8000};
     /// @brief Whether discovery requests on the network are answered.
     bool discovery = false;
+    /// @brief Whether the standalone SAT>IP frontend is served.
+    bool satip = false;
+    /// @brief The RTSP port of the opted-in SAT>IP frontend.
+    std::uint16_t satip_port = 8554;
+    /// @brief The HTTP port of the SAT>IP device description.
+    std::uint16_t satip_description_port = 8555;
     /// @brief The identifier clients keep the device by.
     std::uint32_t device_id = 0x10AB12CD;
     /// @brief The name a person reads.
@@ -54,7 +60,7 @@ public:
     static constexpr std::string_view usage =
         "usage: qvntuner [--child <parent-pid>] [--data <folder>] [--carrier <spec>... | --emulate <file.ts>] [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--lock-wait-ms <1-60000>] [--device-id <8 hex digits>] [--name <text>]\n"
-        "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n"
+        "                [--satip | --no-satip] [--satip-port <1-65535>] [--satip-description-port <1-65535>] [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n"
         "       qvntuner --service --config <file>\n"
         "       qvntuner --install-service --config <absolute file> [--data <absolute folder>] [--user]\n"
         "       qvntuner --remove-service [--user]\n";

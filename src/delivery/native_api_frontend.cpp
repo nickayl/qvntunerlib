@@ -64,7 +64,7 @@ NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, cons
     application::ScanControl& scans, application::RecordingLeases& recordings, std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
     std::shared_ptr<spdlog::logger> logger,
     std::chrono::milliseconds signal_pace)
-    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), recordings_(recordings), token_(std::move(token)), signal_(signal),
+    : HttpDeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), recordings_(recordings), token_(std::move(token)), signal_(signal),
       devices_(devices), signal_pace_(signal_pace)
 {
 }
@@ -93,7 +93,7 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.set_content(document, "application/xml; charset=utf-8");
     });
     server.Get("/api/v1/health", [this](const httplib::Request&, httplib::Response& response) {
-        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}"}})", code_of(lineup_.origin())), json);
+        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}","version":"{}"}})", code_of(lineup_.origin()), product_version), json);
     });
     server.Get("/api/v1/lineup", [this](const httplib::Request&, httplib::Response& response) {
         std::string document = "[";
