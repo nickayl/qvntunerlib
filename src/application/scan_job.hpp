@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -20,10 +21,14 @@ class ScanJob final : public ScanControl {
 public:
     /// @brief Makes the tuner on the scanning thread; it is destroyed there.
     using TunerFactory = std::function<std::unique_ptr<Tuner>(std::size_t tuner)>;
+    /// @brief Supplies monotonic time for checkpoint validity.
+    using Clock = std::function<std::chrono::steady_clock::time_point()>;
+    /// @brief The maximum age of an interrupted scan that can be resumed.
+    static constexpr auto checkpoint_lifetime = std::chrono::minutes(15);
 
     /// @brief Makes a scan of explicit carriers, each as a group of one.
     ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
-        Telemetry& telemetry, std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners);
+        Telemetry& telemetry, std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners, Clock clock = std::chrono::steady_clock::now);
 
     /// @brief Initializes the grouped scan job; the application roles outlive the job.
     /// @param scan The scan use case.
@@ -33,8 +38,9 @@ public:
     /// @param telemetry The receiver of storage refusals and scan faults.
     /// @param groups The ordered carrier alternatives.
     /// @param tuners The tuner factory.
+    /// @param clock The monotonic clock used to expire stale checkpoints.
     ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
-        Telemetry& telemetry, std::vector<CarrierAlternatives> groups, TunerFactory tuners);
+        Telemetry& telemetry, std::vector<CarrierAlternatives> groups, TunerFactory tuners, Clock clock = std::chrono::steady_clock::now);
 
     /// @brief Stops a running scan and joins its thread.
     ~ScanJob() override = default;
@@ -57,6 +63,8 @@ private:
     std::vector<CarrierAlternatives> groups_;
     ScanCheckpoint checkpoint_;
     TunerFactory tuners_;
+    Clock clock_;
+    std::optional<std::chrono::steady_clock::time_point> interrupted_at_;
     mutable std::mutex mutex_;
     ScanStatus status_;
     // Last: joined before anything it reads is destroyed.

@@ -83,7 +83,7 @@ struct ScanStatus {
     ScanOutcome outcome = ScanOutcome::none;
     /// @brief The count of groups consumed before this resumed attempt, if resumed.
     std::optional<std::size_t> resumed_from{};
-    /// @brief The issues of consumed groups; unasked groups do not appear here.
+    /// @brief Issues of consumed groups and the pending interrupted candidate.
     std::vector<ScanIssue> issues{};
 };
 

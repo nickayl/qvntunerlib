@@ -117,9 +117,10 @@ struct Fixture {
     RecordingPersistence persistence;
     RecordingTelemetry telemetry;
     ScanJob job;
-    explicit Fixture(std::vector<std::shared_ptr<const qvn::domain::Multiplex>> carriers = two_carriers())
+    explicit Fixture(std::vector<std::shared_ptr<const qvn::domain::Multiplex>> carriers = two_carriers(),
+        ScanJob::Clock clock = std::chrono::steady_clock::now)
         : job(use_case, sharing, lineup, persistence, telemetry, std::move(carriers),
-            [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }) {}
+            [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }, std::move(clock)) {}
 
     // Waits for the running scan, which a case bounds by its own timeout.
     ScanStatus ended()
@@ -316,7 +317,7 @@ TEST_CASE("A resumed scan reports the consumed groups and preserves their servic
     REQUIRE(fixture.job.start().has_value());
     const auto stopped = fixture.ended();
     CHECK(stopped.outcome == ScanOutcome::interrupted);
-    CHECK(stopped.asked == 2);
+    CHECK(stopped.asked == 1);
     CHECK(stopped.total == 3);
     CHECK(stopped.services == 1);
     CHECK_FALSE(stopped.resumed_from);
@@ -329,11 +330,34 @@ TEST_CASE("A resumed scan reports the consumed groups and preserves their servic
     REQUIRE(fixture.job.start().has_value());
     const auto resumed = fixture.ended();
     CHECK(resumed.outcome == ScanOutcome::completed);
-    CHECK(resumed.resumed_from == 2);
+    CHECK(resumed.resumed_from == 1);
     CHECK(resumed.asked == 3);
     CHECK(resumed.total == 3);
-    CHECK(resumed.services == 2);
-    CHECK(fixture.script.tunes == previous_tunes + 1);
-    CHECK(fixture.lineup.services().size() == 2);
+    CHECK(resumed.services == 3);
+    CHECK(fixture.script.tunes == previous_tunes + 2);
+    CHECK(fixture.lineup.services().size() == 3);
+    CHECK(resumed.issues.empty());
     CHECK(fixture.persistence.saves == 1);
+}
+
+TEST_CASE("An interrupted scan resumes within 15 minutes and forgets older occurrences", "[application][scan][job]")
+{
+    for (const auto delay : {15min + 0ms, 15min + 1ms}) {
+        auto now = std::chrono::steady_clock::time_point{};
+        Fixture fixture(two_carriers(), [&now] { return now; });
+        fixture.script.gone_at = 546000000;
+        REQUIRE(fixture.job.start().has_value());
+        REQUIRE(fixture.ended().outcome == ScanOutcome::interrupted);
+        fixture.script.gone_at.reset();
+        now += delay;
+        const int before = fixture.script.tunes.load();
+        REQUIRE(fixture.job.start().has_value());
+        const auto resumed = fixture.ended();
+        CHECK(resumed.outcome == ScanOutcome::completed);
+        const bool within = delay <= 15min;
+        CHECK(resumed.resumed_from == (within ? std::optional<std::size_t>(1) : std::nullopt));
+        CHECK(fixture.script.tunes == before + (within ? 1 : 2));
+        CHECK(resumed.services == 2);
+        CHECK(resumed.issues.empty());
+    }
 }

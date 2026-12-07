@@ -307,7 +307,7 @@ TEST_CASE("A band scan asks its 36 groups once and only tries the second generat
     }
 }
 
-TEST_CASE("A cancelled fallback leaves its group pending and an unplug consumes only its own group", "[application][scan][band]")
+TEST_CASE("A cancelled fallback and an unplug both leave the interrupted group pending", "[application][scan][band]")
 {
     using qvn::domain::TerrestrialGeneration;
     ChannelNumbering numbering;
@@ -327,18 +327,18 @@ TEST_CASE("A cancelled fallback leaves its group pending and an unplug consumes 
     tuner.unplug_at = 184500000;
     const auto lost = scanner.scan_groups(tuner, groups, partial, {});
     CHECK(lost.interrupted);
-    CHECK(partial.next_group == 2);
+    CHECK(partial.next_group == 1);
     REQUIRE(lost.services.size() == 1);
-    REQUIRE(partial.issues.size() == 1);
-    CHECK(partial.issues[0].reason == TunerError::gone);
+    REQUIRE(lost.skipped.size() >= 1);
+    CHECK(lost.skipped[0].reason == TunerError::gone);
 
     tuner.unplug_at.reset();
     const auto before = tuner.asked.size();
     const auto resumed = scanner.scan_groups(tuner, groups, partial, {});
     REQUIRE(tuner.asked.size() > before);
-    CHECK(tuner.asked[before].frequency.hertz() == 191500000);
+    CHECK(tuner.asked[before].frequency.hertz() == 184500000);
     CHECK_FALSE(resumed.interrupted);
-    CHECK(resumed.services.size() == 35);
+    CHECK(resumed.services.size() == 36);
     CHECK(partial.next_group == 36);
 }
 
@@ -381,7 +381,7 @@ TEST_CASE("The discovered carrier budget is hard even when a network advertises 
     const auto report = scanner.scan_groups(tuner, groups, checkpoint, {});
     CHECK(report.discovery_truncated);
     CHECK(checkpoint.discovery_limited);
-    CHECK(groups.size() == ScanUseCase::max_discovered_groups + 1);
+    CHECK(groups.size() == 65);
     CHECK(checkpoint.next_group == groups.size());
     const auto done = scanner.scan_groups(tuner, groups, checkpoint, {});
     CHECK_FALSE(done.discovery_truncated);
@@ -392,4 +392,21 @@ TEST_CASE("A numbered service without a carrier is a checked refusal, not an exc
     const auto missing = received_service(NumberedService{service(10, 1, 1), 1});
     REQUIRE_FALSE(missing);
     CHECK(missing.error() == ReceivedServiceError::missing_carrier);
+}
+
+TEST_CASE("An auto-detected carrier announced by its own NIT is not discovered again", "[application][scan][band]")
+{
+    using qvn::domain::TerrestrialGeneration;
+    ChannelNumbering numbering;
+    ScanUseCase scanner(numbering, [] {});
+    auto first = terrestrial(546000000, TerrestrialGeneration::first);
+    std::vector<CarrierAlternatives> groups{CarrierAlternatives(first)};
+    DiscoveringTuner tuner;
+    tuner.discoveries = {terrestrial(546000000, TerrestrialGeneration::second)};
+    ScanCheckpoint checkpoint;
+    const auto report = scanner.scan_groups(tuner, groups, checkpoint, {});
+    CHECK(groups.size() == 1);
+    CHECK(tuner.asked.size() == 1);
+    REQUIRE(report.services.size() == 1);
+    CHECK(report.services[0].multiplex.delivery == MultiplexDelivery::dvb_t2);
 }

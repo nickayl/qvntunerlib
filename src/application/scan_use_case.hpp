@@ -40,7 +40,7 @@ enum class ReceivedServiceError { missing_carrier };
 
 /// @brief Retains a partial scan while its tuner is released.
 struct ScanCheckpoint {
-    /// @brief The next group to ask; consumed failed groups are not repeated.
+    /// @brief The next pending group; a disappeared tuner leaves its group pending.
     std::size_t next_group = 0;
     /// @brief Occurrences read from consumed groups.
     std::vector<ScannedService> found;
@@ -48,6 +48,16 @@ struct ScanCheckpoint {
     std::vector<std::shared_ptr<const domain::Multiplex>> locked_carriers;
     /// @brief The last failure of each consumed unsuccessful group.
     std::vector<ScanIssue> issues;
+    /// @brief The last failure of the pending interrupted group, until a retry completes it.
+    std::optional<ScanIssue> pending_issue;
+
+    /// @brief Gets the issues of consumed groups plus the interrupted candidate, if any.
+    [[nodiscard]] std::vector<ScanIssue> reported_issues() const
+    {
+        auto result = issues;
+        if (pending_issue) { result.push_back(*pending_issue); }
+        return result;
+    }
     /// @brief The number of groups appended from discovered delivery descriptors.
     std::size_t discovered_groups = 0;
     /// @brief Whether the discovery limit has already been reported.
@@ -74,7 +84,7 @@ public:
     /// @brief The times a busy tuner is asked again before its candidate is skipped.
     static constexpr int busy_retries = 3;
     /// @brief The most additional carrier groups admitted from the air.
-    static constexpr std::size_t max_discovered_groups = 1024;
+    static constexpr std::size_t max_discovered_groups = 64;
 
     /// @brief Makes the use case.
     /// @param numbering The numbering applied to the services found.
@@ -92,7 +102,7 @@ public:
     /// @param checkpoint The progress and occurrences retained across attempts.
     /// @param on_progress Called after each consumed group.
     /// @param stop Asked before every tune and after reading a group.
-    /// @return What was found. A disappeared device consumes its group; cancellation leaves it pending.
+    /// @return What was found. A disappeared device or cancellation leaves the interrupted group pending.
     /// @details An auto-detecting device is recorded with the generation it reports, else the requested one.
     [[nodiscard]] ScanReport scan_groups(Tuner& tuner, std::vector<CarrierAlternatives>& groups, ScanCheckpoint& checkpoint,
         const std::function<void(const ScanProgress&)>& on_progress, const std::function<bool()>& stop = {}) const;
