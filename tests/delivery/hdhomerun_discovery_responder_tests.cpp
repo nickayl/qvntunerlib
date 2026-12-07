@@ -97,3 +97,19 @@ TEST_CASE("A stopped responder gives its port back and can start again", "[deliv
     REQUIRE(again.has_value());
     CHECK(rig.ask(*again, any_tuner).has_value());
 }
+TEST_CASE("An oversized UDP discovery datagram is discarded whole and the next one is received", "[delivery][discovery][socket]")
+{
+    UdpSocket reader;
+    UdpSocket writer;
+    const auto port = reader.bind("127.0.0.1", 0);
+    REQUIRE(port);
+    const auto destination = UdpSocket::address("127.0.0.1", *port);
+    REQUIRE(destination);
+    REQUIRE(writer.send(std::vector<std::uint8_t>(2049, 0), *destination));
+    sockaddr_in sender{};
+    CHECK_FALSE(reader.receive(1000, sender));
+    REQUIRE(writer.send(any_tuner, *destination));
+    const auto received = reader.receive(1000, sender);
+    REQUIRE(received);
+    CHECK(*received == any_tuner);
+}

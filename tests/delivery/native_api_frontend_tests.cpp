@@ -162,7 +162,7 @@ TEST_CASE("Without a token configured no request starts a scan, though its statu
     CHECK(asked->body == R"({"code":"scan.disabled"})");
     CHECK(served.scans.started == 0);
     REQUIRE(status);
-    CHECK(status->body == R"({"running":true,"asked":3,"total":40,"services":38,"outcome":"completed"})");
+    CHECK(status->body == R"({"running":true,"asked":3,"total":40,"services":38,"outcome":"completed","resumedFrom":null,"issues":[]})");
 }
 
 TEST_CASE("A scan the device cannot start is a conflict naming why", "[delivery][api]")
@@ -257,5 +257,5 @@ TEST_CASE("The devices are listed with what they receive, as the machine has the
     REQUIRE(none);
     CHECK(none->body == "[]");
     REQUIRE(two);
-    CHECK(two->body == R"([{"name":"Tuner \"A\"","detail":"usb\\1","systems":["DVB-T","DVB-T2"]},{"name":"B","detail":"","systems":[]}])");
+    CHECK(two->body == R"([{"name":"Tuner \"A\"","detail":"usb\\1","systems":["DVB-T","DVB-T2"],"vendorId":null,"productId":null},{"name":"B","detail":"","systems":[],"vendorId":null,"productId":null}])");
 }

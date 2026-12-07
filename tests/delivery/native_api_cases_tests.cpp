@@ -138,6 +138,35 @@ TEST_CASE("Every scan status of the shared cases is written byte for byte", "[de
         INFO(entry.at("name").get<std::string>());
         served.scans.current = ScanStatus{entry.at("running"), entry.at("asked"), entry.at("total"), entry.at("services"),
             outcome_of(entry.at("outcome"))};
+        if (entry.contains("resumedFrom") && !entry.at("resumedFrom").is_null()) {
+            served.scans.current.resumed_from = entry.at("resumedFrom").get<std::size_t>();
+        }
+        if (entry.contains("issues")) {
+            for (const auto& issue : entry.at("issues")) {
+                std::optional<qvn::domain::Plp> pipe;
+                if (!issue.at("plp").is_null()) {
+                    pipe = *qvn::domain::Plp::from(issue.at("plp").get<int>());
+                }
+                std::optional<MultiplexDelivery> delivery;
+                for (const auto kind : {MultiplexDelivery::dvb_t, MultiplexDelivery::dvb_t2, MultiplexDelivery::dvb_c,
+                         MultiplexDelivery::dvb_s, MultiplexDelivery::dvb_s2, MultiplexDelivery::atsc}) {
+                    if (code_of(kind) == issue.at("delivery").get<std::string>()) {
+                        delivery = kind;
+                    }
+                }
+                std::optional<TunerError> reason;
+                for (const auto error : {TunerError::busy, TunerError::no_signal, TunerError::gone, TunerError::failed,
+                         TunerError::plp_required, TunerError::plp_unsupported}) {
+                    if (code_of(error) == issue.at("code").get<std::string>()) {
+                        reason = error;
+                    }
+                }
+                REQUIRE(delivery);
+                REQUIRE(reason);
+                served.scans.current.issues.push_back({MultiplexKey{
+                    *qvn::domain::Frequency::from_hertz(issue.at("frequency").get<std::uint64_t>()), pipe, {}, *delivery, 8'000'000, 0}, *reason});
+            }
+        }
         CHECK(served.get("/api/v1/scan") == entry.at("body").get<std::string>());
     }
 }
@@ -190,7 +219,14 @@ TEST_CASE("Every device list and line-up of the shared cases is written byte for
         INFO(entry.at("name").get<std::string>());
         served.devices.present.clear();
         for (const auto& device : entry.at("devices")) {
-            served.devices.present.push_back(TunerDevice{device.at("name"), device.at("detail"), device.at("systems").get<std::vector<std::string>>()});
+            const auto usb_id = [&device](std::string_view name) -> std::optional<std::uint16_t> {
+                if (!device.contains(name) || device.at(name).is_null()) {
+                    return std::nullopt;
+                }
+                return static_cast<std::uint16_t>(std::stoul(device.at(name).get<std::string>(), nullptr, 16));
+            };
+            served.devices.present.push_back(TunerDevice{device.at("name"), device.at("detail"), device.at("systems").get<std::vector<std::string>>(),
+                usb_id("vendorId"), usb_id("productId")});
         }
         CHECK(served.get("/api/v1/devices") == entry.at("body").get<std::string>());
     }

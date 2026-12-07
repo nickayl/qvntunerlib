@@ -1,6 +1,7 @@
 #include "delivery/hdhomerun_discovery_responder.hpp"
 
 #include <utility>
+#include <spdlog/spdlog.h>
 
 #include "delivery/udp_socket.hpp"
 
@@ -31,13 +32,13 @@ std::expected<std::uint16_t, FrontendError> HdHomeRunDiscoveryResponder::start(c
     auto socket = std::make_unique<UdpSocket>();
     const auto bound = socket->bind(host, port);
     if (!bound) {
-        logger_->error("HDHomeRun discovery could not bind {}:{}.", host, port);
+        SPDLOG_LOGGER_ERROR(logger_, "HDHomeRun discovery could not bind port {}.", port);
         return std::unexpected(FrontendError::bind_failed);
     }
 
     socket_ = std::move(socket);
     answering_ = std::jthread([this](const std::stop_token& stop) { answer_until(stop); });
-    logger_->info("HDHomeRun discovery answers on {}:{}.", host, *bound);
+    SPDLOG_LOGGER_INFO(logger_, "HDHomeRun discovery answers on port {}.", *bound);
     return *bound;
 }
 
@@ -49,7 +50,7 @@ void HdHomeRunDiscoveryResponder::stop()
     answering_.request_stop();
     answering_.join();
     socket_.reset();
-    logger_->info("HDHomeRun discovery stopped.");
+    SPDLOG_LOGGER_INFO(logger_, "HDHomeRun discovery stopped.");
 }
 
 void HdHomeRunDiscoveryResponder::answer_until(const std::stop_token& stop) const
@@ -61,17 +62,17 @@ void HdHomeRunDiscoveryResponder::answer_until(const std::stop_token& stop) cons
             continue;
         }
         if (!codec_.answers(*datagram)) {
-            logger_->trace("A datagram of {} bytes on the discovery port was no request of ours.", datagram->size());
+            SPDLOG_LOGGER_TRACE(logger_, "A datagram of {} bytes on the discovery port was no request of ours.", datagram->size());
             continue;
         }
 
         const auto local = UdpSocket::local_address_towards(client);
         const auto reply = local ? codec_.reply("http://" + *local + ":" + std::to_string(http_port_)) : std::nullopt;
         if (!reply || !socket_->send(*reply, client)) {
-            logger_->warn("An HDHomeRun discovery request could not be answered.");
+            SPDLOG_LOGGER_WARN(logger_, "An HDHomeRun discovery request could not be answered.");
             continue;
         }
-        logger_->debug("An HDHomeRun client was told the device is at {}:{}.", *local, http_port_);
+        SPDLOG_LOGGER_DEBUG(logger_, "An HDHomeRun client was told the device HTTP port {}.", http_port_);
     }
 }
 

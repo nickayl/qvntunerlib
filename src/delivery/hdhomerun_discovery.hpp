@@ -25,7 +25,7 @@ public:
 
     /// @brief Determines whether a datagram is a discovery request this device answers.
     /// @param datagram The bytes received.
-    /// @return `true` if the datagram is whole, carries a right checksum and asks for a tuner, any or this
+    /// @return `true` if the datagram is whole, at most 1460 bytes, carries a right checksum and asks for a tuner, any or this
     /// one; otherwise, `false`.
     [[nodiscard]] bool answers(std::span<const std::uint8_t> datagram) const noexcept;
 

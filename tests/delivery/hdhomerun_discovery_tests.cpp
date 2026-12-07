@@ -70,3 +70,25 @@ TEST_CASE("An address that is empty, too long or not plain text gives no reply",
     CHECK_FALSE(device.reply("http://caff\xC3\xA8").has_value());
     CHECK_FALSE(device.reply("http://a b").has_value());
 }
+#include "../hdhomerun/hdhomerun_wire_fixture.hpp"
+
+TEST_CASE("Discovery rejects malformed known tags and conflicting duplicate identity constraints", "[delivery][discovery]")
+{
+    const qvn::testing::HdHomeRunWireFixture wire;
+    using Bytes = qvn::testing::HdHomeRunWireFixture::Bytes;
+    for (const Bytes& fields : {Bytes{0x01, 3, 0, 0, 1}, Bytes{0x01, 4, 0, 0, 0, 1, 0x02, 1, 1},
+             Bytes{0x01, 4, 0, 0, 0, 1, 0x02, 4, 0, 0, 0, 1, 0x02, 4, 0xff, 0xff, 0xff, 0xff},
+             Bytes{0x01, 4, 0, 0, 0, 5, 0x01, 4, 0, 0, 0, 1}, Bytes{0x02, 4, 0xff, 0xff, 0xff, 0xff},
+             Bytes{0x2d, 5, 0, 0, 0, 1, 0}}) {
+        CHECK_FALSE(device.answers(wire.frame(2, fields)));
+    }
+}
+
+TEST_CASE("A discovery multi-type request is answered only when it includes a tuner", "[delivery][discovery]")
+{
+    const qvn::testing::HdHomeRunWireFixture wire;
+    using Bytes = qvn::testing::HdHomeRunWireFixture::Bytes;
+    CHECK(device.answers(wire.frame(2, Bytes{0x2d, 8, 0, 0, 0, 5, 0, 0, 0, 1})));
+    CHECK_FALSE(device.answers(wire.frame(2, Bytes{0x2d, 8, 0, 0, 0, 5, 0, 0, 0, 6})));
+    CHECK_FALSE(device.answers(wire.frame(2, Bytes{0x01, 4, 0, 0, 0, 5, 0x2d, 4, 0, 0, 0, 1})));
+}

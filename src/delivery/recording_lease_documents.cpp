@@ -48,6 +48,8 @@ void RecordingLeaseDocuments::refuse(application::ChannelOpenError error, httpli
     case ChannelOpenError::recording_disabled:
         response.status = httplib::StatusCode::Forbidden_403;
         break;
+    case ChannelOpenError::plp_required:
+    case ChannelOpenError::plp_unsupported:
     case ChannelOpenError::no_signal:
     case ChannelOpenError::failed:
         response.status = httplib::StatusCode::ServiceUnavailable_503;

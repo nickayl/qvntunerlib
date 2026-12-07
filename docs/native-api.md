@@ -5,10 +5,10 @@ Served by `NativeApiFrontend`; every path starts with `/api/v1`. JSON is UTF-8; 
 | Method and path | Answer | Refusals |
 |---|---|---|
 | `GET /health` | `{"status":"ok","api":1,"lineup":"<origin>"}`; origin `empty`, `restored`, or `scanned` | |
-| `GET /devices` | `[{"name","detail","systems":[...]}]`, as the machine has them now | |
+| `GET /devices` | `[{"name","detail","systems":[...],"vendorId","productId"}]; IDs are four lowercase hexadecimal digits or null`, as the machine has them now | |
 | `GET /lineup` | `[{"number","name","originalNetwork","transportStream","service"}]` | |
 | `GET /guide.xml` | XMLTV; channel ids are the line-up numbers | |
-| `GET /scan` | `{"running","asked","total","services","outcome"}`; outcome `none`, `completed`, `interrupted`, `nothing_found` | |
+| `GET /scan` | `{"running","asked","total","services","outcome","resumedFrom","issues"}; resumedFrom is null or a group count; issues are [{"frequency","delivery","plp","code"}]`; outcome `none`, `completed`, `interrupted`, `nothing_found` | |
 | `POST /scan` | 202 with the status above | 401 `token.invalid`, 403 `scan.disabled`, 409 `scan.already_running` or `tuner.busy` |
 | `GET /signal` | `[{"tuner","open":false}]` or `{"tuner","open":true,"locked","strength","noiseRatio"}`; a measure is `{"value","unit"}` with unit `counter`, `percent` or `millidecibel`, or `null` | |
 | `GET /signal` with `Accept: text/event-stream` | the same document as one `data:` event a second | |
@@ -18,6 +18,6 @@ Served by `NativeApiFrontend`; every path starts with `/api/v1`. JSON is UTF-8; 
 
 All recording lease routes require the bearer token. IDs are opaque 128-bit capabilities, hex encoded, never logged, and not cached; a lease that never opens a stream expires after 60 seconds. Opening a recording keeps same-multiplex viewers sharing; a recording takes a viewer or a scan from another multiplex, interrupting the scan before tuning. `GET /auto/v<number>?lease=<id>` streams the claimed channel without a bearer token: 404 `lease.unknown` for an absent or expired id, 409 `lease.channel_mismatch` when the number differs. Release ends the recording stream without ending same-multiplex viewers.
 
-Channels are streamed by the HDHomeRun frontend (`/auto/v<number>`, `video/mp2t`; 404 unknown channel, 503 with `X-HDHomeRun-Error: 805 All Tuners In Use`).
+Channels are streamed by the HDHomeRun frontend (`/auto/v<number>`, `video/mp2t`; 404 unknown channel, 503 with `X-HDHomeRun-Error: 805 All Tuners In Use`; 503 JSON `tuner.plp_required` or `tuner.plp_unsupported` for a pipe refusal).
 
 A change to this table is a change of contract: it moves with `tests/contract/*Cases.json`, which Quven reads too, and a breaking one raises the version.

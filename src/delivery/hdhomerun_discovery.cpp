@@ -11,6 +11,8 @@ constexpr std::uint16_t discover_request = 0x0002;
 constexpr std::uint16_t discover_reply = 0x0003;
 constexpr std::uint8_t tag_device_type = 0x01;
 constexpr std::uint8_t tag_device_id = 0x02;
+constexpr std::uint8_t tag_multi_type = 0x2D;
+constexpr std::size_t maximum_request = 1460;
 constexpr std::uint8_t tag_tuner_count = 0x10;
 constexpr std::uint8_t tag_base_url = 0x2A;
 constexpr std::uint32_t tuner_device_type = 0x00000001;
@@ -59,7 +61,7 @@ HdHomeRunDiscovery::HdHomeRunDiscovery(std::uint32_t device_id, std::uint8_t tun
 
 bool HdHomeRunDiscovery::answers(std::span<const std::uint8_t> datagram) const noexcept
 {
-    if (datagram.size() < header_length + checksum_length || ((datagram[0] << 8) | datagram[1]) != discover_request) {
+    if (datagram.size() > maximum_request || datagram.size() < header_length + checksum_length || ((datagram[0] << 8) | datagram[1]) != discover_request) {
         return false;
     }
     const std::size_t payload_length = (std::size_t{datagram[2]} << 8) | datagram[3];
@@ -73,7 +75,9 @@ bool HdHomeRunDiscovery::answers(std::span<const std::uint8_t> datagram) const n
         return false;
     }
 
-    std::uint32_t device_type = wildcard;
+    bool has_type = false;
+    bool matches_type = false;
+    bool has_id = false;
     std::uint32_t device_id = wildcard;
     auto tags = datagram.subspan(header_length, payload_length);
     while (tags.size() >= 2) {
@@ -91,16 +95,27 @@ bool HdHomeRunDiscovery::answers(std::span<const std::uint8_t> datagram) const n
             return false;
         }
         const auto value = tags.subspan(consumed, length);
-        if (tag == tag_device_type && length == 4) {
-            device_type = big_endian(value);
-        } else if (tag == tag_device_id && length == 4) {
+        if (tag == tag_device_type || tag == tag_multi_type) {
+            if (has_type || length == 0 || length % 4 != 0 || (tag == tag_device_type && length != 4)) {
+                return false;
+            }
+            has_type = true;
+            for (std::size_t offset = 0; offset < value.size(); offset += 4) {
+                const auto type = big_endian(value.subspan(offset, 4));
+                matches_type = matches_type || type == wildcard || type == tuner_device_type;
+            }
+        } else if (tag == tag_device_id) {
+            if (has_id || length != 4) {
+                return false;
+            }
+            has_id = true;
             device_id = big_endian(value);
         }
         tags = tags.subspan(consumed + length);
     }
 
     // A trailing byte that is no whole tag makes the request malformed.
-    return tags.empty() && (device_type == wildcard || device_type == tuner_device_type)
+    return tags.empty() && has_type && matches_type
         && (device_id == wildcard || device_id == device_id_);
 }
 

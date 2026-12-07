@@ -7,10 +7,15 @@
     { "origin": "scanned", "body": "{\"status\":\"ok\",\"api\":1,\"lineup\":\"scanned\"}" }
   ],
   "scan": [
-    { "name": "no scan yet", "running": false, "asked": 0, "total": 0, "services": 0, "outcome": "none", "body": "{\"running\":false,\"asked\":0,\"total\":0,\"services\":0,\"outcome\":\"none\"}" },
-    { "name": "a scan under way", "running": true, "asked": 12, "total": 40, "services": 38, "outcome": "completed", "body": "{\"running\":true,\"asked\":12,\"total\":40,\"services\":38,\"outcome\":\"completed\"}" },
-    { "name": "a scan the tuner left", "running": false, "asked": 3, "total": 40, "services": 9, "outcome": "interrupted", "body": "{\"running\":false,\"asked\":3,\"total\":40,\"services\":9,\"outcome\":\"interrupted\"}" },
-    { "name": "a scan that found nothing", "running": false, "asked": 40, "total": 40, "services": 0, "outcome": "nothing_found", "body": "{\"running\":false,\"asked\":40,\"total\":40,\"services\":0,\"outcome\":\"nothing_found\"}" }
+    { "name": "resumed scan with named pipe issues", "running": true, "asked": 5, "total": 40, "services": 13, "outcome": "interrupted", "resumedFrom": 3, "issues": [ { "frequency": 546000000, "delivery": "dvb_t2", "plp": null, "code": "tuner.plp_required" }, { "frequency": 554000000, "delivery": "dvb_t2", "plp": 7, "code": "tuner.plp_unsupported" } ], "body": "{\"running\":true,\"asked\":5,\"total\":40,\"services\":13,\"outcome\":\"interrupted\",\"resumedFrom\":3,\"issues\":[{\"frequency\":546000000,\"delivery\":\"dvb_t2\",\"plp\":null,\"code\":\"tuner.plp_required\"},{\"frequency\":554000000,\"delivery\":\"dvb_t2\",\"plp\":7,\"code\":\"tuner.plp_unsupported\"}]}" },
+    { "name": "no scan yet", "running": false, "asked": 0, "total": 0, "services": 0, "outcome": "none", "body": "{\"running\":false,\"asked\":0,\"total\":0,\"services\":0,\"outcome\":\"none\",\"resumedFrom\":null,\"issues\":[]}" },
+    { "name": "a scan under way", "running": true, "asked": 12, "total": 40, "services": 38, "outcome": "completed", "body": "{\"running\":true,\"asked\":12,\"total\":40,\"services\":38,\"outcome\":\"completed\",\"resumedFrom\":null,\"issues\":[]}" },
+    { "name": "a scan the tuner left", "running": false, "asked": 3, "total": 40, "services": 9, "outcome": "interrupted", "body": "{\"running\":false,\"asked\":3,\"total\":40,\"services\":9,\"outcome\":\"interrupted\",\"resumedFrom\":null,\"issues\":[]}" },
+    { "name": "a scan that found nothing", "running": false, "asked": 40, "total": 40, "services": 0, "outcome": "nothing_found", "body": "{\"running\":false,\"asked\":40,\"total\":40,\"services\":0,\"outcome\":\"nothing_found\",\"resumedFrom\":null,\"issues\":[]}" }
+  ],
+  "streamRefusals": [
+    { "code": "tuner.plp_required", "status": 503, "body": "{\"code\":\"tuner.plp_required\"}" },
+    { "code": "tuner.plp_unsupported", "status": 503, "body": "{\"code\":\"tuner.plp_unsupported\"}" }
   ],
   "scanRefusals": [
     { "name": "no token configured", "token": "", "sent": "Bearer 0123456789abcdef", "refusal": null, "status": 403, "body": "{\"code\":\"scan.disabled\"}" },
@@ -24,8 +29,9 @@
     { "name": "two tuners, one unlocked with a ratio in percent", "tuners": [ { "open": true, "locked": false, "strength": null, "noiseRatio": { "value": 12, "unit": "percent" } }, { "open": false } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":false,\"strength\":null,\"noiseRatio\":{\"value\":12,\"unit\":\"percent\"}},{\"tuner\":1,\"open\":false}]" }
   ],
   "devices": [
+    { "name": "identified USB tuner", "devices": [ { "name": "USB receiver", "detail": "", "systems": ["DVB-T"], "vendorId": "2040", "productId": "0265" } ], "body": "[{\"name\":\"USB receiver\",\"detail\":\"\",\"systems\":[\"DVB-T\"],\"vendorId\":\"2040\",\"productId\":\"0265\"}]" },
     { "name": "no tuner", "devices": [], "body": "[]" },
-    { "name": "a stick with two receivers", "devices": [ { "name": "Hauppauge WinTV-soloHD DVBT Tuner", "detail": "", "systems": ["DVB-T", "DVB-T2"] }, { "name": "Hauppauge WinTV-soloHD DVBC Tuner", "detail": "", "systems": ["DVB-C"] } ], "body": "[{\"name\":\"Hauppauge WinTV-soloHD DVBT Tuner\",\"detail\":\"\",\"systems\":[\"DVB-T\",\"DVB-T2\"]},{\"name\":\"Hauppauge WinTV-soloHD DVBC Tuner\",\"detail\":\"\",\"systems\":[\"DVB-C\"]}]" }
+    { "name": "a stick with two receivers", "devices": [ { "name": "Hauppauge WinTV-soloHD DVBT Tuner", "detail": "", "systems": ["DVB-T", "DVB-T2"] }, { "name": "Hauppauge WinTV-soloHD DVBC Tuner", "detail": "", "systems": ["DVB-C"] } ], "body": "[{\"name\":\"Hauppauge WinTV-soloHD DVBT Tuner\",\"detail\":\"\",\"systems\":[\"DVB-T\",\"DVB-T2\"],\"vendorId\":null,\"productId\":null},{\"name\":\"Hauppauge WinTV-soloHD DVBC Tuner\",\"detail\":\"\",\"systems\":[\"DVB-C\"],\"vendorId\":null,\"productId\":null}]" }
   ],
   "lineup": [
     { "name": "an empty line-up", "channels": [], "body": "[]" },

@@ -42,6 +42,9 @@ protected:
 
     void mount(httplib::Server& server) override;
 
+    /// @inheritdoc
+    [[nodiscard]] std::string_view log_route(const httplib::Request& request) const override;
+
 private:
     [[nodiscard]] bool permits_recordings(const httplib::Request& request, httplib::Response& response) const;
     [[nodiscard]] bool carries_token(const httplib::Request& request) const;

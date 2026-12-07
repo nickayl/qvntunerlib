@@ -20,6 +20,10 @@ namespace {
         return ChannelOpenError::tuner_busy;
     case TunerError::no_signal:
         return ChannelOpenError::no_signal;
+    case TunerError::plp_required:
+        return ChannelOpenError::plp_required;
+    case TunerError::plp_unsupported:
+        return ChannelOpenError::plp_unsupported;
     case TunerError::gone:
     case TunerError::failed:
         return ChannelOpenError::failed;

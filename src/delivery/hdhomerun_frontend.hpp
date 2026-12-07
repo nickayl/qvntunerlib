@@ -33,6 +33,9 @@ protected:
     /// @inheritdoc
     void mount(httplib::Server& server) override;
 
+    /// @inheritdoc
+    [[nodiscard]] std::string_view log_route(const httplib::Request& request) const override;
+
 private:
     // The address the client reached the device at, or none when its Host header is not an address.
     [[nodiscard]] std::optional<DeviceIdentity> device_reached_by(const httplib::Request& request) const;

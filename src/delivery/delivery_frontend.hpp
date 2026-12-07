@@ -12,6 +12,8 @@
 
 namespace qvn::delivery {
 
+namespace testing { class FrontendProbe; }
+
 /// @brief Names why a frontend did not start.
 enum class FrontendError {
     /// @brief The address or port could not be bound.
@@ -66,15 +68,23 @@ protected:
     /// @param server The server to mount them on.
     virtual void mount(httplib::Server& server) = 0;
 
+    /// @brief Gets the canonical, non-sensitive route name for logging.
+    /// @param request The request being logged.
+    /// @return A fixed route name, never its arguments.
+    [[nodiscard]] virtual std::string_view log_route(const httplib::Request& request) const = 0;
+
     /// @brief Gets the logger of the host.
     /// @return The logger.
     [[nodiscard]] spdlog::logger& log() const noexcept { return *logger_; }
 
 private:
+    /// @brief Allows the in-process fuzz harness to configure real routes.
+    friend class testing::FrontendProbe;
+    void configure(httplib::Server& server);
     std::shared_ptr<spdlog::logger> logger_;
-    httplib::Server server_;
+    std::unique_ptr<httplib::Server> server_;
     std::jthread serving_;
-    bool started_ = false;
+
 };
 
 } // namespace qvn::delivery

@@ -1,6 +1,8 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -195,7 +197,7 @@ TEST_CASE("Each request is logged at debug with its status", "[delivery][fronten
     httplib::Client("127.0.0.1", port).Get("/discover.json");
     rig.frontend.stop();
 
-    CHECK_THAT(rig.written.str(), ContainsSubstring("[debug] HDHomeRun GET /discover.json -> 200"));
+    CHECK_THAT(rig.written.str(), ContainsSubstring("[debug]") && ContainsSubstring("delivery_frontend.cpp:") && ContainsSubstring("HDHomeRun GET /discover.json -> 200"));
 }
 TEST_CASE("A channel is streamed as a transport stream until its source ends, and the tuner is given back", "[delivery][frontend][stream]")
 {
@@ -301,4 +303,22 @@ TEST_CASE("A viewer cut off for being slow sees the stream end", "[delivery][fro
     rig.frontend.stop();
     CHECK_THAT(rig.written.str(), ContainsSubstring("stream.too_slow"));
     CHECK(rig.streams.open_streams == 0);
+}
+
+TEST_CASE("The HDHomeRun stream names a pipe refusal in the shared contract", "[delivery][frontend][stream]")
+{
+    std::ifstream file(QVN_CONTRACT_DIR "/nativeApiCases.json");
+    const auto contract = nlohmann::json::parse(file);
+    Rig rig;
+    const auto port = rig.frontend.start("127.0.0.1", 0).value();
+    httplib::Client client("127.0.0.1", port);
+    for (const auto& entry : contract.at("streamRefusals")) {
+        const auto code = entry.at("code").get<std::string>();
+        rig.streams.refusal = code == "tuner.plp_required" ? qvn::application::ChannelOpenError::plp_required
+            : qvn::application::ChannelOpenError::plp_unsupported;
+        const auto answer = client.Get("/auto/v1");
+        REQUIRE(answer);
+        CHECK(answer->status == entry.at("status").get<int>());
+        CHECK(answer->body == entry.at("body").get<std::string>());
+    }
 }

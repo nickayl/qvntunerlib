@@ -81,17 +81,27 @@ std::optional<std::vector<std::uint8_t>> UdpSocket::receive(int wait_millisecond
     }
     fd_set readable;
     FD_ZERO(&readable);
+    #if !defined(_WIN32)
+    if (handle_ >= FD_SETSIZE) {
+        return std::nullopt;
+    }
+    #endif
     FD_SET(handle_, &readable);
     timeval wait{wait_milliseconds / 1000, (wait_milliseconds % 1000) * 1000};
-    if (select(static_cast<int>(handle_) + 1, &readable, nullptr, nullptr, &wait) <= 0) {
+#if defined(_WIN32)
+    const int nfds = 0;
+#else
+    const int nfds = handle_ + 1;
+#endif
+    if (select(nfds, &readable, nullptr, nullptr, &wait) <= 0) {
         return std::nullopt;
     }
 
-    std::vector<std::uint8_t> bytes(largest_datagram);
+    std::vector<std::uint8_t> bytes(largest_datagram + 1);
     Length length = sizeof(sender);
     const auto received = recvfrom(handle_, reinterpret_cast<char*>(bytes.data()), static_cast<Length>(bytes.size()), 0,
         reinterpret_cast<sockaddr*>(&sender), &length);
-    if (received < 0) {
+    if (received < 0 || static_cast<std::size_t>(received) > largest_datagram) {
         return std::nullopt;
     }
     bytes.resize(static_cast<std::size_t>(received));

@@ -4,11 +4,13 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 #include <spdlog/sinks/ostream_sink.h>
 
+#include "loopback_http_peer.hpp"
 #include "delivery/hdhomerun_frontend.hpp"
 #include "delivery/native_api_frontend.hpp"
 #include "delivery/recording_lease_documents.hpp"
@@ -16,6 +18,7 @@
 
 using namespace qvn::application;
 using namespace qvn::delivery;
+using namespace std::chrono_literals;
 
 namespace {
 
@@ -231,4 +234,95 @@ TEST_CASE("The system recording id source supplies independent 128-bit values")
         REQUIRE(next);
         CHECK(seen.insert(*next).second);
     }
+}
+
+TEST_CASE("Both local HTTP frontends reject a request outside their size and syntax bounds", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    for (const auto port : {rig.api_port, rig.hdhr_port}) {
+        {
+            qvn::testing::LoopbackHttpPeer peer(port);
+            REQUIRE(peer.connected());
+            REQUIRE(peer.send("GET /" + std::string(9000, 'x') + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+            const auto answer = peer.read(3s);
+            CHECK(answer.find("HTTP/1.1 4") != std::string::npos);
+        }
+        {
+            qvn::testing::LoopbackHttpPeer peer(port);
+            REQUIRE(peer.connected());
+            REQUIRE(peer.send("GET  /api/v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+            const auto answer = peer.read(3s);
+            CHECK(answer.find("HTTP/1.1 400") != std::string::npos);
+        }
+    }
+    httplib::Client api("127.0.0.1", rig.api_port);
+    const auto oversized = api.Post("/api/v1/recordings/leases",
+        httplib::Headers{{"Authorization", "Bearer " + std::string(token)}},
+        std::string(DeliveryFrontend::largest_body + 1, 'x'), "application/json");
+    REQUIRE(oversized);
+    CHECK(oversized->status == 413);
+    CHECK_FALSE(rig.recordings.held);
+}
+
+TEST_CASE("An incomplete local HTTP request cannot keep a worker for longer than its read bound", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    qvn::testing::LoopbackHttpPeer partial(rig.api_port);
+    REQUIRE(partial.connected());
+    REQUIRE(partial.send("POST /api/v1/recordings/leases HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer " +
+        std::string(token) + "\r\nContent-Length: 13\r\nContent-Type: application/json\r\n\r\n{"));
+    const auto answer = partial.read(3s);
+    CHECK(partial.closed());
+    CHECK(answer.find("201 Created") == std::string::npos);
+    CHECK_FALSE(rig.recordings.held);
+
+    qvn::testing::LoopbackHttpPeer header(rig.hdhr_port);
+    REQUIRE(header.connected());
+    REQUIRE(header.send("GET /discover.json HTTP/1.1\r\nHost: local"));
+    const auto refused = header.read(3s);
+    CHECK(header.closed());
+    CHECK(refused.find("200 OK") == std::string::npos);
+}
+
+TEST_CASE("Both local HTTP frontends preserve response order for two pipelined requests", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    for (const auto& [port, first, second] : {std::tuple{rig.api_port, "/api/v1/health", "/api/v1/lineup"},
+             std::tuple{rig.hdhr_port, "/discover.json", "/lineup.json"}}) {
+        qvn::testing::LoopbackHttpPeer peer(port);
+        REQUIRE(peer.connected());
+        REQUIRE(peer.send("GET " + std::string(first) + " HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\nGET " +
+            std::string(second) + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"));
+        const auto answer = peer.read(3s);
+        const auto initial = answer.find("HTTP/1.1 200");
+        REQUIRE(initial != std::string::npos);
+        CHECK(answer.find("HTTP/1.1 200", initial + 1) != std::string::npos);
+        CHECK(answer.ends_with("[]"));
+    }
+}
+
+TEST_CASE("HDHomeRun rejects ambiguous or malformed Host authorities", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    httplib::Client client("127.0.0.1", rig.hdhr_port);
+    for (const char* host : {"host:zero", "host:65536", "[::1", "host:", "bad..host", "a:b:c"}) {
+        const auto answer = client.Get("/discover.json", httplib::Headers{{"Host", host}});
+        REQUIRE(answer);
+        CHECK(answer->status == 400);
+    }
+    qvn::testing::LoopbackHttpPeer duplicate(rig.hdhr_port);
+    REQUIRE(duplicate.connected());
+    REQUIRE(duplicate.send("GET /discover.json HTTP/1.1\r\nHost: localhost\r\nHost: other\r\nConnection: close\r\n\r\n"));
+    CHECK(duplicate.read(3s).find("HTTP/1.1 400") != std::string::npos);
+}
+
+TEST_CASE("An unrecognized HTTP path is never copied verbatim into the log", "[delivery][hostile]")
+{
+    Rig rig{std::string(token)};
+    const auto response = httplib::Client("127.0.0.1", rig.api_port).Get("/private-placeholder");
+    REQUIRE(response);
+    CHECK(response->status == 404);
+    rig.api.stop();
+    rig.hdhr.stop();
+    CHECK(rig.output.str().find("private-placeholder") == std::string::npos);
 }

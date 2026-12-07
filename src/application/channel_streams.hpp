@@ -27,6 +27,10 @@ enum class ChannelOpenError {
     lease_channel_mismatch,
     /// @brief The host does not offer recording leases.
     recording_disabled,
+    /// @brief This carrier requires a physical layer pipe.
+    plp_required,
+    /// @brief The device cannot select the requested pipe.
+    plp_unsupported,
 };
 
 /// @brief Gets the stable code of a channel refusal.
@@ -47,6 +51,10 @@ enum class ChannelOpenError {
         return "lease.channel_mismatch";
     case ChannelOpenError::recording_disabled:
         return "recording.disabled";
+    case ChannelOpenError::plp_required:
+        return "tuner.plp_required";
+    case ChannelOpenError::plp_unsupported:
+        return "tuner.plp_unsupported";
     case ChannelOpenError::failed:
         return "tuner.failed";
     }

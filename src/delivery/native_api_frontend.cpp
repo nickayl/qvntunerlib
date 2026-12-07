@@ -1,11 +1,15 @@
 #include "delivery/native_api_frontend.hpp"
 
+#include <array>
+#include <algorithm>
 #include <format>
+#include <spdlog/spdlog.h>
 #include <optional>
 #include <thread>
 #include <utility>
 
 #include "delivery/json_text.hpp"
+#include "delivery/lineup_origin_text.hpp"
 #include "delivery/recording_lease_documents.hpp"
 
 namespace qvn::delivery {
@@ -17,10 +21,25 @@ constexpr std::string_view bearer = "Bearer ";
 
 std::string described(const application::ScanStatus& status)
 {
-    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}"}})", status.running, status.asked,
-        status.total, status.services, application::code_of(status.outcome));
+    std::string issues = "[";
+    for (const auto& issue : status.issues) {
+        if (issues.size() > 1) {
+            issues += ',';
+        }
+        const auto plp = issue.multiplex.plp ? std::to_string(static_cast<unsigned>(issue.multiplex.plp->value())) : "null";
+        issues += std::format(R"({{"frequency":{},"delivery":"{}","plp":{},"code":"{}"}})",
+            issue.multiplex.frequency.hertz(), application::code_of(issue.multiplex.delivery), plp, application::code_of(issue.reason));
+    }
+    issues += ']';
+    const auto resumed = status.resumed_from ? std::to_string(*status.resumed_from) : "null";
+    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}","resumedFrom":{},"issues":{}}})",
+        status.running, status.asked, status.total, status.services, application::code_of(status.outcome), resumed, issues);
 }
 
+std::string usb_id(std::optional<std::uint16_t> id)
+{
+    return id && *id != 0 ? std::format("\"{:04x}\"", *id) : "null";
+}
 std::string refused(std::string_view code)
 {
     return std::format(R"({{"code":"{}"}})", code);
@@ -43,21 +62,25 @@ NativeApiFrontend::~NativeApiFrontend()
     stop();
 }
 
+std::string_view NativeApiFrontend::log_route(const httplib::Request& request) const
+{
+    constexpr std::array<std::string_view, 7> routes{"/api/v1/guide.xml", "/api/v1/health", "/api/v1/lineup",
+        "/api/v1/devices", "/api/v1/signal", "/api/v1/scan", "/api/v1/recordings/leases"};
+    if (request.path.starts_with("/api/v1/recordings/leases/")) {
+        return "/api/v1/recordings/leases/<id>";
+    }
+    return std::ranges::contains(routes, std::string_view(request.path)) ? std::string_view(request.path) : "<unmatched>";
+}
+
 void NativeApiFrontend::mount(httplib::Server& server)
 {
     server.Get("/api/v1/guide.xml", [this](const httplib::Request&, httplib::Response& response) {
         const std::string document = guide_.document();
-        log().debug("The guide was served: {} bytes.", document.size());
+        SPDLOG_LOGGER_DEBUG(&log(), "The guide was served: {} bytes.", document.size());
         response.set_content(document, "application/xml; charset=utf-8");
     });
     server.Get("/api/v1/health", [this](const httplib::Request&, httplib::Response& response) {
-        std::string_view origin;
-        switch (lineup_.origin()) {
-        case application::LineupOrigin::empty: origin = "empty"; break;
-        case application::LineupOrigin::restored: origin = "restored"; break;
-        case application::LineupOrigin::scanned: origin = "scanned"; break;
-        }
-        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}"}})", origin), json);
+        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}"}})", code_of(lineup_.origin())), json);
     });
     server.Get("/api/v1/lineup", [this](const httplib::Request&, httplib::Response& response) {
         std::string document = "[";
@@ -74,7 +97,7 @@ void NativeApiFrontend::mount(httplib::Server& server)
     });
     server.Get("/api/v1/devices", [this](const httplib::Request&, httplib::Response& response) {
         const auto devices = devices_.list();
-        log().debug("{} tuners were listed.", devices.size());
+        SPDLOG_LOGGER_DEBUG(&log(), "{} tuners were listed.", devices.size());
         std::string document = "[";
         for (const application::TunerDevice& device : devices) {
             if (document.size() > 1) {
@@ -84,8 +107,8 @@ void NativeApiFrontend::mount(httplib::Server& server)
             for (const std::string& system : device.systems) {
                 systems += (systems.empty() ? "" : ",") + JsonText().quoted(system);
             }
-            document += std::format(R"({{"name":{},"detail":{},"systems":[{}]}})", JsonText().quoted(device.name),
-                JsonText().quoted(device.detail), systems);
+            document += std::format(R"({{"name":{},"detail":{},"systems":[{}],"vendorId":{},"productId":{}}})", JsonText().quoted(device.name),
+                JsonText().quoted(device.detail), systems, usb_id(device.vendor_id), usb_id(device.product_id));
         }
         document += ']';
         response.set_content(document, json);
@@ -150,18 +173,18 @@ void NativeApiFrontend::mount(httplib::Server& server)
     });
     server.Post("/api/v1/scan", [this](const httplib::Request& request, httplib::Response& response) {
         if (!carries_token(request)) {
-            log().warn("A scan was asked without the token and refused.");
+            SPDLOG_LOGGER_WARN(&log(), "A scan was asked without the token and refused.");
             response.status = token_.empty() ? httplib::StatusCode::Forbidden_403 : httplib::StatusCode::Unauthorized_401;
             response.set_content(refused(token_.empty() ? "scan.disabled" : "token.invalid"), json);
             return;
         }
         if (const auto started = scans_.start(); !started) {
-            log().info("A scan was not started: {}.", application::code_of(started.error()));
+            SPDLOG_LOGGER_INFO(&log(), "A scan was not started: {}.", application::code_of(started.error()));
             response.status = httplib::StatusCode::Conflict_409;
             response.set_content(refused(application::code_of(started.error())), json);
             return;
         }
-        log().info("A scan was started.");
+        SPDLOG_LOGGER_INFO(&log(), "A scan was started.");
         response.status = httplib::StatusCode::Accepted_202;
         response.set_content(described(scans_.status()), json);
     });
