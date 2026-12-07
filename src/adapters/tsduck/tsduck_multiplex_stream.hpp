@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <expected>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -23,11 +24,16 @@ public:
     /// @param events The store the events the multiplex announces are kept in; it outlives this object.
     /// @param signal The board the signal is read onto about once a second; it outlives this object.
     /// @param tuner The index the board knows this tuner by.
+    /// @param platform The shared platform; null is refused.
     TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, const TsduckPlatform& platform);
+        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform);
 
     /// @brief Makes a stream with callbacks that receive its output.
-    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output, const TsduckPlatform& platform);
+    /// @param device The tuner device name.
+    /// @param lock_wait The longest wait for a lock.
+    /// @param output The output callbacks.
+    /// @param platform The shared platform; null is refused.
+    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output, std::shared_ptr<const TsduckPlatform> platform);
 
     /// @brief Stops reading and waits for the reading thread.
     ~TsduckMultiplexStream() override;
@@ -45,7 +51,7 @@ private:
     std::string device_;
     std::chrono::milliseconds lock_wait_;
     StreamOutput output_;
-    const TsduckPlatform& platform_;
+    std::shared_ptr<const TsduckPlatform> platform_;
     std::jthread reading_;
 };
 

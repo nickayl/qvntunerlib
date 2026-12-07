@@ -14,7 +14,10 @@ namespace {
 
 using EventKey = std::tuple<std::uint16_t, std::uint16_t, std::uint16_t, std::uint16_t>;
 
-// Reads one UTF-8 sequence; zero when the bytes at the position are not one.
+/// @brief Reads a UTF-8 sequence length, or zero when invalid.
+/// @param text The encoded text.
+/// @param at The byte position.
+/// @return The sequence length, or zero.
 std::size_t sequence_length(std::string_view text, std::size_t at)
 {
     const auto lead = static_cast<unsigned char>(text[at]);
@@ -78,7 +81,9 @@ std::string instant(std::chrono::sys_seconds time)
     return std::format("{:%Y%m%d%H%M%S} +0000", time);
 }
 
-// Keeps, of the events of any length, the last one announced under each identifier.
+/// @brief Retains the last event announced for each identifier.
+/// @param events The announced events.
+/// @return The selected events.
 std::vector<const GuideEvent*> announced(std::span<const GuideEvent> events)
 {
     std::map<EventKey, const GuideEvent*> latest;

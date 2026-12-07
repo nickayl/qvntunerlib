@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,8 +21,9 @@ public:
     /// @param lock_wait The longest wait for a lock.
     /// @param events The store the events every tuner reads are kept in; it outlives this object.
     /// @param signal The board every tuner reads its signal onto; it outlives this object.
+    /// @param platform The shared platform; null is refused.
     TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events,
-        application::SignalBoard& signal, const TsduckPlatform& platform);
+        application::SignalBoard& signal, std::shared_ptr<const TsduckPlatform> platform);
 
     /// @brief Makes the stream of one tuner.
     /// @param tuner The zero-based index of the tuner.
@@ -40,7 +42,7 @@ private:
     std::chrono::milliseconds lock_wait_;
     application::GuideStore& events_;
     application::SignalBoard& signal_;
-    const TsduckPlatform& platform_;
+    std::shared_ptr<const TsduckPlatform> platform_;
 };
 
 } // namespace qvn::adapters

@@ -28,7 +28,7 @@ ScannedService service(std::uint16_t stream, std::uint16_t id, int lcn)
     return ScannedService{1, stream, ServiceId(id), Lcn::from(lcn).value(), "service"};
 }
 
-// Owns the carriers of a case and hands the scan their addresses.
+/// @brief Owns carriers and exposes their addresses.
 class Carriers final {
 public:
     Carriers(std::initializer_list<std::uint64_t> hertz)
@@ -48,7 +48,7 @@ private:
     std::vector<const qvn::domain::Multiplex*> asked_;
 };
 
-// Answers each tune from a script, carrier by carrier.
+/// @brief Answers tuning requests from a script.
 class ScriptedTuner final : public Tuner {
 public:
     using Answer = std::variant<TunerError, std::vector<ScannedService>>;

@@ -21,7 +21,7 @@ constexpr std::uint8_t first_event_table = 0x4E;
 constexpr std::uint8_t last_event_table = 0x6F;
 constexpr std::uint8_t short_event_tag = 0x4D;
 constexpr std::size_t event_header = 12;
-// The modified Julian date of the first day of 1970.
+// Modified Julian date of 1970-01-01.
 constexpr int unix_epoch_day = 40587;
 
 [[nodiscard]] std::uint16_t word(const std::uint8_t* at)
@@ -29,7 +29,10 @@ constexpr int unix_epoch_day = 40587;
     return static_cast<std::uint16_t>((at[0] << 8) | at[1]);
 }
 
-// Reads two decimal digits packed in one byte, below a limit.
+/// @brief Reads two packed decimal digits within a limit.
+/// @param byte The packed digits.
+/// @param limit The exclusive upper bound.
+/// @return The decoded value, or null when invalid.
 [[nodiscard]] std::optional<int> packed(std::uint8_t byte, int limit)
 {
     const int tens = byte >> 4;
@@ -105,7 +108,10 @@ private:
         }
     }
 
-    // Takes the title and the text of the first short event descriptor that is whole.
+    /// @brief Reads the first complete short event descriptor.
+    /// @param descriptors The descriptor bytes.
+    /// @param size The byte count.
+    /// @param event The destination event.
     void read_text(const std::uint8_t* descriptors, std::size_t size, application::GuideEvent& event) const
     {
         for (std::size_t at = 0; at + 2 <= size;) {
@@ -133,7 +139,10 @@ private:
         }
     }
 
-    // Decodes broadcast text; its control codes leave, the line break as a space.
+    /// @brief Decodes broadcast text and replaces line breaks with spaces.
+    /// @param text The encoded bytes.
+    /// @param size The byte count.
+    /// @return The decoded text.
     [[nodiscard]] std::string decoded(const std::uint8_t* text, std::size_t size) const
     {
         ts::UString read = duck_.decoded(text, size);

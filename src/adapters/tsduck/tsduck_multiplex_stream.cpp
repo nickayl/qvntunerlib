@@ -3,6 +3,7 @@
 #include "adapters/tsduck/tsduck_event_reader.hpp"
 
 #include <future>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -34,14 +35,15 @@ private:
 } // namespace
 
 TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, const TsduckPlatform& platform)
+    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform)
     : TsduckMultiplexStream(std::move(device), lock_wait, stream_output(packets, events, signal, tuner), platform)
 {
 }
 
-TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output, const TsduckPlatform& platform)
-    : device_(std::move(device)), lock_wait_(lock_wait), output_(std::move(output)), platform_(platform)
+TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, StreamOutput output, std::shared_ptr<const TsduckPlatform> platform)
+    : device_(std::move(device)), lock_wait_(lock_wait), output_(std::move(output)), platform_(std::move(platform))
 {
+    if (!platform_) { throw std::invalid_argument("platform"); }
 }
 
 TsduckMultiplexStream::~TsduckMultiplexStream()
@@ -57,7 +59,7 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
     reading_ = std::jthread([this, &multiplex, tuned = std::move(tuned)](std::stop_token stop) mutable {
         bool announced = false;
         try {
-            TsduckSession session(device_, lock_wait_, platform_);
+            TsduckSession session(device_, lock_wait_, *platform_);
             auto locked = session.tune(multiplex);
             if (locked) { locked = session.verify_reception(multiplex); }
             tuned.set_value(locked);

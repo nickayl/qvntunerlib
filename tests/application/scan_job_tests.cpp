@@ -31,7 +31,7 @@ std::vector<std::shared_ptr<const qvn::domain::Multiplex>> two_carriers()
         std::make_shared<TerrestrialMultiplex>(Frequency::from_hertz(546'000'000).value(), 8'000'000u, std::nullopt)};
 }
 
-// What a case decides about the tuner the job makes, and what it saw of it.
+/// @brief Defines and records a scripted tuner.
 struct Script {
     std::atomic<int> alive{0};
     std::atomic<int> tunes{0};
@@ -134,7 +134,8 @@ struct Fixture {
         : job(use_case, sharing, lineup, persistence, telemetry, std::move(carriers),
             [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }, std::move(clock)) {}
 
-    // Waits for the running scan, which a case bounds by its own timeout.
+    /// @brief Waits for the scan to finish.
+    /// @return The final scan status.
     ScanStatus ended()
     {
         while (job.status().running) {
@@ -143,7 +144,7 @@ struct Fixture {
         return job.status();
     }
 
-    // Holds the scan inside its first tune until the case lets it on.
+    /// @brief Holds the first tune until released.
     void hold()
     {
         while (script.may_tune.try_acquire()) {
@@ -226,7 +227,7 @@ TEST_CASE("A recording takes the tuner from a scan, which stops and keeps the li
     REQUIRE(recording.has_value());
     CHECK(status.outcome == ScanOutcome::interrupted);
     CHECK(fixture.lineup.services().size() == kept);
-    // The revoked scan releasing its share leaves the recording on its tuner.
+    // Revoking the scan preserves the recording lease.
     CHECK(fixture.sharing.locked_to(0) == key(546'000'000));
 }
 

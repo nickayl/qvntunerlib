@@ -20,7 +20,8 @@ public:
     /// @brief Makes the adapter of one device; the device is opened by the first tune.
     /// @param device The device as TSDuck names it, such as ":0" for the first adapter.
     /// @param lock_wait The longest wait for a lock, and for the tables of a multiplex.
-    TsduckTuner(std::string device, std::chrono::milliseconds lock_wait, const TsduckPlatform& platform);
+    /// @param platform The shared platform; null is refused.
+    TsduckTuner(std::string device, std::chrono::milliseconds lock_wait, std::shared_ptr<const TsduckPlatform> platform);
 
     ~TsduckTuner() override;
     TsduckTuner(const TsduckTuner&) = delete;
@@ -38,11 +39,12 @@ public:
     /// @inheritdoc
     [[nodiscard]] std::vector<std::shared_ptr<const domain::Multiplex>> discovered_carriers() const override { return discoveries_; }
 
-    /// @brief Gets what TSDuck said about the last failure.
+    /// @brief Gets the last TSDuck failure.
     /// @return The message, empty after a success.
     [[nodiscard]] const std::string& last_failure() const noexcept;
 
 private:
+    std::shared_ptr<const TsduckPlatform> platform_;
     std::unique_ptr<TsduckSession> session_;
     std::unique_ptr<ts::TSScanner> scanned_;
     std::shared_ptr<const domain::Multiplex> actual_;

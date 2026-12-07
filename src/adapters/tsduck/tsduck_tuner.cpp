@@ -1,9 +1,10 @@
 #include "adapters/tsduck/tsduck_tuner.hpp"
 
 #include <utility>
+#include <stdexcept>
 
 #include "adapters/tsduck/tsduck_session.hpp"
-#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/native_carrier_wire.hpp"
 #include "adapters/tsduck/nit_carrier_reader.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
 #include "tsService.h"
@@ -13,8 +14,9 @@ namespace qvn::adapters {
 
 using application::TunerError;
 
-TsduckTuner::TsduckTuner(std::string device, std::chrono::milliseconds lock_wait, const TsduckPlatform& platform)
-    : session_(std::make_unique<TsduckSession>(std::move(device), lock_wait, platform))
+TsduckTuner::TsduckTuner(std::string device, std::chrono::milliseconds lock_wait, std::shared_ptr<const TsduckPlatform> platform)
+    : platform_(std::move(platform)), session_(platform_ ? std::make_unique<TsduckSession>(std::move(device), lock_wait, *platform_)
+        : throw std::invalid_argument("platform"))
 {
 }
 
@@ -42,13 +44,13 @@ std::expected<std::vector<application::ScannedService>, TunerError> TsduckTuner:
     auto wire = actual_->accept(writer);
     ts::ModulationArgs observed;
     scanner.getTunerParameters(observed);
-    if (wire.delivery == QVN_TD_TERRESTRIAL && wire.plp == -1) {
+    if (wire.delivery == QVN_NATIVE_TERRESTRIAL && wire.plp == -1) {
         if (observed.delivery_system == ts::DS_DVB_T2) { wire.second_generation = 1; }
         else if (observed.delivery_system == ts::DS_DVB_T) { wire.second_generation = 0; }
     }
     auto announced = NitCarrierReader().read(session_->duck(), scanner, *actual_);
     discoveries_ = std::move(announced.carriers);
-    if (wire.delivery == QVN_TD_TERRESTRIAL && announced.current_t2) { wire.second_generation = 1; }
+    if (wire.delivery == QVN_NATIVE_TERRESTRIAL && announced.current_t2) { wire.second_generation = 1; }
     actual_ = carrier_from_wire(wire);
     const auto selected = wire.plp == -1 ? std::nullopt : std::optional(domain::Plp::from(wire.plp).value());
     if (const auto verified = verify_pipe(selected, announced, session_->requires_pipe_confirmation()); !verified) {

@@ -45,7 +45,13 @@ Bytes short_event(const Bytes& title, const Bytes& description = {})
     return descriptor;
 }
 
-// One event starting on the day of the cases at a packed time, lasting a packed time.
+/// @brief Builds an event with packed start time and duration.
+/// @param id The event identifier.
+/// @param start The packed start time.
+/// @param length The packed duration.
+/// @param descriptors The descriptor bytes.
+/// @param claimed_descriptors The declared descriptor length.
+/// @return The encoded event.
 Bytes event(std::uint16_t id, std::initializer_list<std::uint8_t> start, std::initializer_list<std::uint8_t> length, const Bytes& descriptors,
     std::size_t claimed_descriptors = SIZE_MAX)
 {
@@ -61,7 +67,7 @@ Bytes event(std::uint16_t id, std::initializer_list<std::uint8_t> start, std::in
     return written;
 }
 
-// Carries sections as the packets of a multiplex, each PID counting its own.
+/// @brief Packetizes sections with independent PID counters.
 class Air final {
 public:
     void section(std::uint8_t table, std::uint16_t service, std::initializer_list<Bytes> events, ts::PID pid = event_pid,

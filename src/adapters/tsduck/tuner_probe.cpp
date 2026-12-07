@@ -1,4 +1,4 @@
-// Scans the carriers named on the command line with one tuner and prints the numbered line-up.
+/// @file tuner_probe.cpp
 
 #include <charconv>
 #include <chrono>
@@ -20,8 +20,13 @@ using namespace qvn;
 
 namespace {
 
-// Reads a multiplex for some seconds and says how much arrived and whether it kept its sync.
-int stream(const char* device, const domain::Frequency frequency, int seconds, const adapters::TsduckPlatform& platform)
+/// @brief Reads a multiplex and reports packet synchronization.
+/// @param device The device name.
+/// @param frequency The carrier frequency.
+/// @param seconds The capture duration.
+/// @param platform The platform shared with the stream.
+/// @return Zero on success, otherwise a failure code.
+int stream(const char* device, const domain::Frequency frequency, int seconds, std::shared_ptr<const adapters::TsduckPlatform> platform)
 {
     application::PacketFanOut packets(64 * 1024 * 1024);
     const auto reader = packets.subscribe();
@@ -63,11 +68,11 @@ int main(int argc, char* argv[])
 {
 #if defined(_WIN32)
     adapters::BdaVendorExtensions registry;
-    const auto owned_platform = adapters::TsduckPlatform::create(registry);
+    auto owned_platform = adapters::TsduckPlatform::create(registry);
 #else
-    const auto owned_platform = adapters::TsduckPlatform::create();
+    auto owned_platform = adapters::TsduckPlatform::create();
 #endif
-    const auto& platform = *owned_platform;
+    std::shared_ptr<const adapters::TsduckPlatform> platform = std::move(owned_platform);
     if (argc == 5 && std::string_view(argv[1]) == "--stream") {
         std::uint64_t hertz = 0;
         int seconds = 0;

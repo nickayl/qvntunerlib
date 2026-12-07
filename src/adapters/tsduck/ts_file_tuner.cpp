@@ -23,10 +23,10 @@ namespace {
 constexpr ts::PID network_pid = 0x0010;
 constexpr ts::PID description_pid = 0x0011;
 constexpr std::uint8_t channel_number_tag = 0x83;
-// About 75 MB: tables repeat every few seconds of a multiplex.
+// Tables repeat; bound the recording read.
 constexpr std::size_t most_packets = 400'000;
 
-// Gathers the description of this stream's services and the numbers its network gives them.
+/// @brief Collects service tables and network channel numbers.
 class Tables final : private ts::TableHandlerInterface {
 public:
     Tables() : demux_(duck_, this)

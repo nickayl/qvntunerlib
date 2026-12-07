@@ -83,7 +83,7 @@ TEST_CASE("A slow viewer loses its bounded subscription while a fast viewer rece
     REQUIRE(factory.active != nullptr);
     CHECK(factory.starts == 1);
     auto& fanout = *factory.active;
-    // Exactly the bound is permitted. The next packet cuts off only the laggard.
+    // The next packet exceeds the subscriber bound.
     for (unsigned at = 0; at < 2; ++at) {
         fanout.publish(sample(at));
         REQUIRE((*fast)->read(100ms).value() == sample(at));

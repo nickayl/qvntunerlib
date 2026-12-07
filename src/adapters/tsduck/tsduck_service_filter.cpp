@@ -32,7 +32,7 @@ public:
             demux_.feedPacket(packet);
             const ts::PID pid = packet.getPID();
             if (pid == ts::PID_PAT) {
-                // One programme table of ours goes out where one of the multiplex started.
+                // Replace a programme table at its packet boundary.
                 if (packet.getPUSI()) {
                     for (ts::TSPacket own : programmes_) {
                         own.setCC(continuity_++ & 0x0F);
@@ -64,7 +64,7 @@ private:
         }
         const auto listed = all.pmts.find(service_);
         if (listed == all.pmts.end()) {
-            // The service left the multiplex: nothing of it passes any more.
+            // Stop forwarding when the service disappears.
             forget_map();
             programmes_.clear();
             return;

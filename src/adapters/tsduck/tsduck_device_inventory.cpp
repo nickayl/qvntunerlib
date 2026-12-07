@@ -13,10 +13,10 @@ namespace qvn::adapters {
 std::vector<application::TunerDevice> TsduckDeviceInventory::list() const
 {
     std::vector<application::TunerDevice> devices;
-    // A thread of its own: on Windows the listing is COM, whose state belongs to the thread.
+    // COM initialization is local to the listing thread.
     std::jthread([this, &devices] {
         try {
-            const auto thread = platform_.enter_thread(NULLREP);
+            const auto thread = platform_->enter_thread(NULLREP);
             ts::DuckContext duck(&NULLREP);
             ts::TunerPtrVector tuners;
             if (!ts::TunerBase::GetAllTuners(duck, tuners)) {
@@ -24,7 +24,7 @@ std::vector<application::TunerDevice> TsduckDeviceInventory::list() const
             }
             for (const ts::TunerPtr& tuner : tuners) {
                 application::TunerDevice device{tuner->deviceName().toUTF8(), tuner->deviceInfo().toUTF8(), {}};
-                if (const auto id = platform_.identify(tuner->devicePath().toUTF8())) {
+                if (const auto id = platform_->identify(tuner->devicePath().toUTF8())) {
                     device.vendor_id = id->vendor;
                     device.product_id = id->product;
                 }

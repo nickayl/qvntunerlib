@@ -1,6 +1,7 @@
 #include "adapters/tsduck/tsduck_reception.hpp"
 
 #include <utility>
+#include <stdexcept>
 
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_service_filter.hpp"
@@ -8,9 +9,10 @@
 namespace qvn::adapters {
 
 TsduckReception::TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events,
-    application::SignalBoard& signal, const TsduckPlatform& platform)
-    : devices_(std::move(devices)), lock_wait_(lock_wait), events_(events), signal_(signal), platform_(platform)
+    application::SignalBoard& signal, std::shared_ptr<const TsduckPlatform> platform)
+    : devices_(std::move(devices)), lock_wait_(lock_wait), events_(events), signal_(signal), platform_(std::move(platform))
 {
+    if (!platform_) { throw std::invalid_argument("platform"); }
 }
 
 std::unique_ptr<application::MultiplexStream> TsduckReception::stream(std::size_t tuner, application::PacketFanOut& packets)

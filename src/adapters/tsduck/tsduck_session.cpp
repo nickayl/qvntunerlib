@@ -1,7 +1,7 @@
 #include "adapters/tsduck/tsduck_session.hpp"
 #include "adapters/tsduck/tsduck_failure.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
-#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/native_carrier_wire.hpp"
 #include "adapters/tsduck/nit_carrier_reader.hpp"
 
 #include <string_view>
@@ -21,7 +21,7 @@ namespace {
 
 using application::TunerError;
 
-// Keeps the last error TSDuck reported, which carries the only cause it gives.
+/// @brief Retains the last TSDuck error.
 class FailureReport final : public ts::Report {
 public:
     FailureReport() : ts::Report(ts::Severity::Info) {}
@@ -29,7 +29,7 @@ public:
     void clear() { last_.clear(); }
     [[nodiscard]] const std::string& last() const noexcept { return last_; }
 
-    // An unlisted message is a failure this build does not name.
+    // Unknown messages use the generic failure.
     [[nodiscard]] TunerError reason() const { return tuner_error_from_report(last_); }
 
 protected:
@@ -44,7 +44,7 @@ private:
     std::string last_;
 };
 
-// Describes a multiplex in the terms TSDuck tunes by.
+/// @brief Maps a multiplex to TSDuck modulation arguments.
 class Modulation final : private domain::MultiplexVisitor<ts::ModulationArgs> {
 public:
     [[nodiscard]] ts::ModulationArgs of(const domain::Multiplex& multiplex) { return multiplex.accept(*this); }
@@ -113,7 +113,7 @@ public:
     State(std::string named, std::chrono::milliseconds wait, const TsduckPlatform& native)
         : platform(native), device(std::move(named)), lock_wait(wait), thread(platform.enter_thread(report)), duck(&report), tuner(duck)
     {
-        // European networks send channel numbers without naming their private specifier.
+        // European channel numbering can omit its private specifier.
         duck.setDefaultPDS(ts::PDS_EACEM);
     }
 
@@ -225,7 +225,7 @@ std::expected<void, TunerError> TsduckSession::verify_reception(const domain::Mu
 {
     CarrierWireWriter writer;
     const auto wire = multiplex.accept(writer);
-    if (wire.delivery != QVN_TD_TERRESTRIAL || wire.plp == -1) { return {}; }
+    if (wire.delivery != QVN_NATIVE_TERRESTRIAL || wire.plp == -1) { return {}; }
     const auto announced = NitCarrierReader().read_live(state_->duck, state_->tuner, multiplex, state_->lock_wait);
     return verify_pipe(domain::Plp::from(wire.plp).value(), announced, state_->platform.requires_pipe_confirmation());
 }
