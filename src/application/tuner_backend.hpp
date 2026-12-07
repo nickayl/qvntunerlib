@@ -8,6 +8,7 @@
 
 #include "application/device_inventory.hpp"
 #include "application/guide_store.hpp"
+#include "application/multiplex_decoding.hpp"
 #include "application/reception.hpp"
 #include "application/signal_board.hpp"
 #include "application/tuner.hpp"
@@ -20,6 +21,8 @@ struct BackendRequest {
     std::string source;
     /// @brief The longest wait for a tuner to lock.
     std::chrono::milliseconds lock_wait{8000};
+    /// @brief Decodes the tables of packets the backend receives undecoded; none when the build holds no decoder.
+    std::shared_ptr<const MultiplexDecoding> decoding{};
 };
 
 /// @brief Represents one way of receiving multiplexes: the tuners it has and what reads from them.
