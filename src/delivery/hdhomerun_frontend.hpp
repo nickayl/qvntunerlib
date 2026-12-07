@@ -1,0 +1,40 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "application/lineup_source.hpp"
+#include "delivery/delivery_frontend.hpp"
+#include "delivery/hdhomerun_documents.hpp"
+
+namespace qvn::delivery {
+
+/// @brief Answers an HDHomeRun client: the device, its line-up and its scan status.
+class HdHomeRunFrontend final : public DeliveryFrontend {
+public:
+    /// @brief Makes the frontend of one emulated device.
+    /// @param device The device; its base address is taken from each request, never from this value.
+    /// @param lineup The line-up served, read at each request.
+    /// @param logger The logger of the host.
+    HdHomeRunFrontend(DeviceIdentity device, const application::LineupSource& lineup, std::shared_ptr<spdlog::logger> logger);
+
+    ~HdHomeRunFrontend() override;
+
+protected:
+    /// @inheritdoc
+    [[nodiscard]] std::string_view name() const override { return "HDHomeRun"; }
+
+    /// @inheritdoc
+    void mount(httplib::Server& server) override;
+
+private:
+    // The address the client reached the device at, or none when its Host header is not an address.
+    [[nodiscard]] std::optional<DeviceIdentity> device_reached_by(const httplib::Request& request) const;
+
+    DeviceIdentity device_;
+    const application::LineupSource& lineup_;
+    HdHomeRunDocuments documents_;
+};
+
+} // namespace qvn::delivery

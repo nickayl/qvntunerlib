@@ -2,7 +2,9 @@
 
 Access to TV tuners on Windows, Linux and macOS, developed by [Quven](https://quven.tv).
 
-`qvntuner` is going to be a C++23 process that drives whatever tuners a machine has and hands their channels to a media server, so nobody has to install a separate TV program first. It isn't there yet. The repository holds the domain values in `src/domain`, their tests, and the notes from the trials below, and that's all you can build today.
+`qvntuner` is going to be a C++23 process that drives whatever tuners a machine has and hands their channels to a media server, so nobody has to install a separate TV program first. It isn't a program yet. What the tree does today: it scans a real DVB tuner through TSDuck and numbers the channels the way the networks ask, shares a tuner between viewers and recordings, writes the on-air guide as XMLTV, and answers the first questions an HDHomeRun client asks. The stream itself, the service around it and Linux are still to come.
+
+If you've got a DVB-T stick on Windows, `qvn_tuner_probe :0 546000000` prints the channels of that carrier.
 
 ## Build
 

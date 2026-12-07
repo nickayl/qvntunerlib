@@ -1,6 +1,18 @@
+include(FetchContent)
+# The registry trails the publisher, so the release is taken by its tag.
+FetchContent_Declare(httplib
+    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib
+    GIT_TAG v0.70.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(httplib)
+find_package(spdlog CONFIG REQUIRED)
+
 add_library(qvn_delivery STATIC
-    hdhomerun_documents.cpp)
+    delivery_frontend.cpp
+    hdhomerun_discovery.cpp
+    hdhomerun_documents.cpp
+    hdhomerun_frontend.cpp)
 add_library(qvn::delivery ALIAS qvn_delivery)
 target_include_directories(qvn_delivery PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(qvn_delivery PUBLIC qvn::application)
+target_link_libraries(qvn_delivery PUBLIC qvn::application httplib::httplib spdlog::spdlog)
 qvn_target_warnings(qvn_delivery)

@@ -2,6 +2,8 @@
 #include <limits>
 
 #include <catch2/catch_test_macros.hpp>
+
+#include "refusal.hpp"
 #include <catch2/generators/catch_generators.hpp>
 
 #include "domain/frequency.hpp"
@@ -21,10 +23,10 @@ TEST_CASE("A frequency is made at each edge of the broadcast bands", "[domain][f
 
 TEST_CASE("A frequency just outside the bands is refused by the side it left", "[domain][frequency]")
 {
-    CHECK(Frequency::from_hertz(41'999'999).error() == ValueError::below_range);
-    CHECK(Frequency::from_hertz(0).error() == ValueError::below_range);
-    CHECK(Frequency::from_hertz(2'150'000'001).error() == ValueError::above_range);
-    CHECK(Frequency::from_hertz(std::numeric_limits<std::uint64_t>::max()).error() == ValueError::above_range);
+    CHECK(refusal_of(Frequency::from_hertz(41'999'999)) == ValueError::below_range);
+    CHECK(refusal_of(Frequency::from_hertz(0)) == ValueError::below_range);
+    CHECK(refusal_of(Frequency::from_hertz(2'150'000'001)) == ValueError::above_range);
+    CHECK(refusal_of(Frequency::from_hertz(std::numeric_limits<std::uint64_t>::max())) == ValueError::above_range);
 }
 
 TEST_CASE("A megahertz typed as hertz is refused, never read as a frequency", "[domain][frequency]")

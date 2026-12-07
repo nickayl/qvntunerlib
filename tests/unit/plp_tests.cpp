@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "refusal.hpp"
+
 #include "domain/plp.hpp"
 #include "domain/value_error.hpp"
 
@@ -16,10 +18,10 @@ TEST_CASE("A pipe identifier is made at both edges of its range", "[domain][plp]
 
 TEST_CASE("A pipe identifier outside the range is refused, never wrapped", "[domain][plp]")
 {
-    CHECK(Plp::from(-1).error() == ValueError::below_range);
-    CHECK(Plp::from(256).error() == ValueError::above_range);
-    CHECK(Plp::from(std::numeric_limits<int>::min()).error() == ValueError::below_range);
-    CHECK(Plp::from(std::numeric_limits<int>::max()).error() == ValueError::above_range);
+    CHECK(refusal_of(Plp::from(-1)) == ValueError::below_range);
+    CHECK(refusal_of(Plp::from(256)) == ValueError::above_range);
+    CHECK(refusal_of(Plp::from(std::numeric_limits<int>::min())) == ValueError::below_range);
+    CHECK(refusal_of(Plp::from(std::numeric_limits<int>::max())) == ValueError::above_range);
 }
 
 TEST_CASE("Every refusal carries a stable code", "[domain][value]")

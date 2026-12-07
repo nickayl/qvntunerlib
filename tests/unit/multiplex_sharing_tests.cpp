@@ -5,6 +5,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "refusal.hpp"
+
 #include "application/multiplex_sharing.hpp"
 
 using namespace qvn::application;
@@ -53,7 +55,7 @@ TEST_CASE("A viewer is refused when every tuner is locked elsewhere, and keeps n
     const auto refused = sharing.lease<ViewerClaim>(mux(522'000'000));
 
     REQUIRE_FALSE(refused.has_value());
-    CHECK(refused.error() == LeaseError::tuner_busy);
+    CHECK(refusal_of(refused) == LeaseError::tuner_busy);
     CHECK(code_of(refused.error()) == "tuner.busy");
     CHECK(sharing.locked_to(0) == mux(546'000'000));
     CHECK_FALSE(holder->revoked());
@@ -131,8 +133,8 @@ TEST_CASE("No tuner leases nothing", "[application][sharing]")
 {
     MultiplexSharing sharing(0);
 
-    CHECK(sharing.lease<ViewerClaim>(mux(546'000'000)).error() == LeaseError::tuner_busy);
-    CHECK(sharing.lease<RecordingClaim>(mux(546'000'000)).error() == LeaseError::tuner_busy);
+    CHECK(refusal_of(sharing.lease<ViewerClaim>(mux(546'000'000))) == LeaseError::tuner_busy);
+    CHECK(refusal_of(sharing.lease<RecordingClaim>(mux(546'000'000))) == LeaseError::tuner_busy);
     CHECK_FALSE(sharing.locked_to(0).has_value());
 }
 

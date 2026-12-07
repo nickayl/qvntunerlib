@@ -1,5 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "refusal.hpp"
+
 #include "domain/lcn.hpp"
 #include "domain/service_id.hpp"
 
@@ -15,9 +17,9 @@ TEST_CASE("A channel number is made at both edges of its ten bits", "[domain][lc
 
 TEST_CASE("Zero is no channel number, and eleven bits are refused", "[domain][lcn]")
 {
-    CHECK(Lcn::from(0).error() == ValueError::below_range);
-    CHECK(Lcn::from(-7).error() == ValueError::below_range);
-    CHECK(Lcn::from(1024).error() == ValueError::above_range);
+    CHECK(refusal_of(Lcn::from(0)) == ValueError::below_range);
+    CHECK(refusal_of(Lcn::from(-7)) == ValueError::below_range);
+    CHECK(refusal_of(Lcn::from(1024)) == ValueError::above_range);
 }
 
 TEST_CASE("Channel numbers order as numbers, never as text", "[domain][lcn]")
