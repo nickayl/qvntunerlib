@@ -157,6 +157,7 @@ TEST_CASE("Without a token configured no request starts a scan, though its statu
     served.scans.current = {true, 1, 2, 38, qvn::application::ScanOutcome::completed};
     served.scans.current.band = {{*qvn::domain::Frequency::from_hertz(546000000), 38}, {*qvn::domain::Frequency::from_hertz(554000000), std::nullopt}};
     served.scans.current.preview = {"One"};
+    served.scans.current.generation = 7;
     httplib::Client client("127.0.0.1", served.port);
 
     const auto asked = client.Post("/api/v1/scan", httplib::Headers{{"Authorization", "Bearer x"}}, "", "application/json");
@@ -167,7 +168,7 @@ TEST_CASE("Without a token configured no request starts a scan, though its statu
     CHECK(asked->body == R"({"code":"scan.disabled"})");
     CHECK(served.scans.started == 0);
     REQUIRE(status);
-    CHECK(status->body == R"({"running":true,"asked":1,"total":2,"services":38,"outcome":"completed","resumedFrom":null,"issues":[],"band":[{"frequency":546000000,"channels":38},{"frequency":554000000,"channels":null}],"preview":["One"]})");
+    CHECK(status->body == R"({"running":true,"asked":1,"total":2,"services":38,"outcome":"completed","resumedFrom":null,"issues":[],"band":[{"frequency":546000000,"channels":38},{"frequency":554000000,"channels":null}],"preview":["One"],"generation":7})");
 }
 
 TEST_CASE("A scan the device cannot start is a conflict naming why", "[delivery][api]")

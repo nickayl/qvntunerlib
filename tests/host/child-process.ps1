@@ -86,7 +86,7 @@ try {
     $health = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/health" -TimeoutSec 3
     if ($health.api -ne 1 -or $health.status -ne 'ok' -or $health.lineup -ne 'empty') { throw 'Native frontend not ready before scan' }
     $before = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/scan" -TimeoutSec 3
-    if ($before.running -or $before.outcome -ne 'none') { throw 'Child started an unsolicited scan' }
+    if ($before.running -or $before.outcome -ne 'none' -or $before.generation -ne 0) { throw 'Child started an unsolicited scan' }
     $null = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/scan" -Method Post -Headers @{ Authorization = "Bearer $fixtureToken" } -TimeoutSec 3
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     $completed = $false
@@ -95,7 +95,7 @@ try {
         if (-not $scan.running -and $scan.outcome -eq 'completed') { $completed = $true; break }
         Start-Sleep -Milliseconds 50
     }
-    if (-not $completed) { throw 'Explicit child scan did not complete' }
+    if (-not $completed -or $scan.generation -ne 1) { throw 'Explicit child scan did not complete at generation one' }
     $lineup = @(Invoke-RestMethod "http://127.0.0.1:$($ready.devicePort)/lineup.json" -TimeoutSec 3)
     if ($lineup.Count -eq 0) { throw 'Recording lineage not served' }
     Set-Content -LiteralPath (Join-Path $Work 'parent-stop') 'stop'

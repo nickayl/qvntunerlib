@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -16,6 +17,12 @@ enum class ScanStartError {
     already_running,
     /// @brief Every tuner is held by a viewer or a recording.
     tuner_busy,
+    /// @brief The persisted generation cannot be advanced.
+    generation_exhausted,
+    /// @brief The next generation could not be persisted.
+    persistence_refused,
+    /// @brief The scan worker could not be created.
+    worker_unavailable,
 };
 
 /// @brief Gets the stable code of a refusal to scan.
@@ -28,6 +35,9 @@ enum class ScanStartError {
         return "scan.already_running";
     case ScanStartError::tuner_busy:
         return "tuner.busy";
+    case ScanStartError::generation_exhausted: return "scan.generation_exhausted";
+    case ScanStartError::persistence_refused: return "scan.persistence_refused";
+    case ScanStartError::worker_unavailable: return "scan.worker_unavailable";
     }
     return "scan.unknown";
 }
@@ -100,6 +110,10 @@ struct ScanStatus {
     std::vector<ScanBandEntry> band{};
     /// @brief The first distinct nonempty service names observed, in reception order.
     std::vector<std::string> preview{};
+    /// @brief The generation reserved for the running or most recent accepted scan.
+    std::uint64_t generation = 0;
+    /// @brief The refusal of the last attempted start, if it was not accepted.
+    std::optional<ScanStartError> start_refusal{};
 };
 
 /// @brief Starts scans and says where they stand.

@@ -45,8 +45,8 @@ discovery=false
 
 - `carrier=` / `--carrier` accept bare hertz (DVB-T 8 MHz), `t:<hz>:<bandwidth>`, `t2:<hz>:<bandwidth>[:<plp>]`, `c:<hz>:<symbols/s>`, `s:<hz>:<h|v|l|r>:<symbols/s>[:2]`, or `a:<hz>`. Explicit duplicates use the complete tuning identity; no carrier or recording selects the European VHF 5–12 and UHF 21–48 band plan (DVB-T then DVB-T2 alternatives).
 - `--lock-wait-ms` bounds tuner lock and scan release wait (1–60000, default 8000).
-- `--data` keeps the complete line-up in `lineup.json` (version 1, maximum 16 MiB and 10000 services). Carrier mappings include delivery, frequency, generation, PLP, bandwidth, polarisation and symbol rate as applicable. A complete nonempty scan replaces the snapshot atomically; an empty, interrupted or refused scan retains the previous one.
-- A missing snapshot means an empty line-up. Malformed, oversized and unsupported snapshots are ignored with a Warning and kept as `lineup.json.rejected` (a numbered suffix preserves earlier rejected files). An unfinished sibling temporary file is never loaded. Storage refusal does not stop serving or replace an older complete file.
+- `--data` keeps the complete line-up in `lineup.json` (version 2, maximum 16 MiB and 10000 services). Carrier mappings include delivery, frequency, generation, PLP, bandwidth, polarisation and symbol rate as applicable. A complete nonempty scan replaces the channel mapping atomically. An empty or interrupted scan retains the previous mapping. The accepted scan generation is committed to the snapshot at each start; version 1 snapshots restore as generation zero. Storage refusal or generation overflow prevents a new scan.
+- A missing snapshot means an empty line-up. Malformed, oversized and unsupported snapshots are ignored with a Warning and kept as `lineup.json.rejected` (a numbered suffix preserves earlier rejected files). An unfinished sibling temporary file is never loaded. A refused start retains the existing mapping; console mode exits with code 1 only when no channels are available. A save refusal after a completed scan does not replace the older durable mapping.
 
 ## Logging
 

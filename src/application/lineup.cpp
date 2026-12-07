@@ -50,6 +50,12 @@ std::vector<NumberedService> Lineup::services() const
     return services;
 }
 
+std::vector<Channel> Lineup::snapshot() const
+{
+    const std::scoped_lock lock(mutex_);
+    return channels_;
+}
+
 std::optional<Channel> Lineup::channel(std::uint32_t number) const
 {
     const std::scoped_lock lock(mutex_);

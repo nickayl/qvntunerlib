@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -70,8 +71,8 @@ public:
 
 // One served interface over what a case sets.
 struct Served {
-    Served(std::string token, std::size_t tuners)
-        : signal(tuners), api(guide, lineup, scans, recordings, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"))
+    Served(std::string token, std::size_t tuners, NativeApiFrontend::LogFailures failures = {})
+        : signal(tuners), api(guide, lineup, scans, recordings, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"), NativeApiFrontend::default_signal_pace, std::move(failures))
     {
         port = api.start("127.0.0.1", 0).value();
     }
@@ -123,7 +124,8 @@ std::optional<SignalMeasure> measure_of(const nlohmann::json& stated)
 TEST_CASE("The shared cases state this build's version of the interface and its health", "[delivery][api][contract]")
 {
     const auto shared = cases();
-    Served served("", 1);
+    std::atomic<std::uint64_t> log_failures{0};
+    Served served("", 1, [&] { return log_failures.load(); });
 
     CHECK(shared.at("api").get<int>() == NativeApiFrontend::version);
     const auto expected_health = [](const nlohmann::json& row) {
@@ -139,6 +141,18 @@ TEST_CASE("The shared cases state this build's version of the interface and its 
         served.lineup.state = origins[index];
         CHECK(nlohmann::json::parse(served.get(shared.at("health").at("path"))) == expected_health(health[index]));
     }
+    const auto& refusal = shared.at("healthRefusal");
+    served.lineup.state = LineupOrigin::restored;
+    served.scans.current.start_refusal = ScanStartError::persistence_refused;
+    CHECK(nlohmann::json::parse(served.get(refusal.at("path"))) == expected_health(refusal));
+    served.scans.current.start_refusal.reset();
+    CHECK(nlohmann::json::parse(served.get(refusal.at("path"))) == expected_health(health[1]));
+    const auto& logging = shared.at("healthLogFailures");
+    served.lineup.state = LineupOrigin::empty;
+    log_failures = logging.at("count").get<std::uint64_t>();
+    CHECK(nlohmann::json::parse(served.get(logging.at("path"))) == expected_health(logging));
+    log_failures = 0;
+    CHECK(nlohmann::json::parse(served.get(logging.at("path"))) == expected_health(shared.at("health")));
 }
 
 TEST_CASE("A failed inventory is not reported as an empty device list", "[delivery][api][inventory]")
@@ -161,6 +175,7 @@ TEST_CASE("Every scan status of the shared cases is written byte for byte", "[de
         INFO(entry.at("name").get<std::string>());
         served.scans.current = ScanStatus{entry.at("running"), entry.at("asked"), entry.at("total"), entry.at("services"),
             outcome_of(entry.at("outcome"))};
+        served.scans.current.generation = entry.at("generation").get<std::uint64_t>();
         if (entry.contains("resumedFrom") && !entry.at("resumedFrom").is_null()) {
             served.scans.current.resumed_from = entry.at("resumedFrom").get<std::size_t>();
         }
@@ -225,8 +240,11 @@ TEST_CASE("Every refusal to scan of the shared cases carries its status and its 
         Served served(entry.at("token").get<std::string>(), 1);
         if (!entry.at("refusal").is_null()) {
             const std::string code = entry.at("refusal");
-            served.scans.refusal = code == code_of(ScanStartError::tuner_busy) ? ScanStartError::tuner_busy : ScanStartError::already_running;
-            REQUIRE(code_of(*served.scans.refusal) == code);
+            constexpr std::array refusals{ScanStartError::tuner_busy, ScanStartError::already_running,
+                ScanStartError::generation_exhausted, ScanStartError::persistence_refused, ScanStartError::worker_unavailable};
+            const auto found = std::ranges::find_if(refusals, [&](ScanStartError refusal) { return code_of(refusal) == code; });
+            REQUIRE(found != refusals.end());
+            served.scans.refusal = *found;
         }
 
         const auto answer = httplib::Client("127.0.0.1", served.port)

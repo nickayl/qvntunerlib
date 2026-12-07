@@ -37,6 +37,10 @@ public:
     /// @inheritdoc
     [[nodiscard]] LineupOrigin origin() const override;
 
+    /// @brief Gets the complete channel-to-carrier mapping under one lock.
+    /// @return A consistent copy of the current line-up.
+    [[nodiscard]] std::vector<Channel> snapshot() const;
+
     /// @brief Finds a channel by its number.
     /// @param number The number the line-up gives the channel.
     /// @return The channel, or nothing when no channel has that number.

@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <future>
 #include <memory>
 #include <optional>
@@ -92,7 +93,18 @@ private:
 
 class RecordingPersistence final : public LineupPersistence {
 public:
+    explicit RecordingPersistence(std::uint64_t initial = 0) : generation_(initial) {}
     std::vector<Channel> load() noexcept override { return {}; }
+    std::uint64_t generation() const noexcept override { return generation_; }
+    std::expected<std::uint64_t, ScanGenerationError> begin_scan(std::span<const Channel> channels) noexcept override
+    {
+        if (fail_begin) { return std::unexpected(ScanGenerationError::storage_refused); }
+        if (generation_ == (std::numeric_limits<std::uint64_t>::max)()) {
+            return std::unexpected(ScanGenerationError::exhausted);
+        }
+        initial_mapping.assign(channels.begin(), channels.end());
+        return ++generation_;
+    }
     std::expected<void, std::string> save(std::span<const Channel> channels) noexcept override
     {
         if (hold_save) { saving.release(); may_save.acquire(); }
@@ -102,6 +114,9 @@ public:
         return {};
     }
 
+    std::uint64_t generation_ = 0;
+    bool fail_begin = false;
+    std::vector<Channel> initial_mapping;
     int saves = 0;
     bool fail = false;
     bool hold_save = false;
@@ -130,8 +145,8 @@ struct Fixture {
     RecordingTelemetry telemetry;
     ScanJob job;
     explicit Fixture(std::vector<std::shared_ptr<const qvn::domain::Multiplex>> carriers = two_carriers(),
-        ScanJob::Clock clock = std::chrono::steady_clock::now)
-        : job(use_case, sharing, lineup, persistence, telemetry, std::move(carriers),
+        ScanJob::Clock clock = std::chrono::steady_clock::now, std::uint64_t initial_generation = 0)
+        : persistence(initial_generation), job(use_case, sharing, lineup, persistence, telemetry, std::move(carriers),
             [this](std::size_t) { return std::make_unique<ScriptedTuner>(script); }, std::move(clock)) {}
 
     /// @brief Waits for the scan to finish.
@@ -162,6 +177,7 @@ TEST_CASE("A scan that completes replaces the line-up and gives the tuner back c
     const ScanStatus status = fixture.ended();
 
     CHECK(status.outcome == ScanOutcome::completed);
+    CHECK(status.generation == 1);
     CHECK(status.asked == 2);
     CHECK(status.total == 2);
     CHECK(status.services == 2);
@@ -343,6 +359,7 @@ TEST_CASE("A resumed scan reports the consumed groups and preserves their servic
     REQUIRE(fixture.job.start().has_value());
     const auto resumed = fixture.ended();
     CHECK(resumed.outcome == ScanOutcome::completed);
+    CHECK(resumed.generation == 2);
     CHECK(resumed.resumed_from == 1);
     CHECK(resumed.asked == 3);
     CHECK(resumed.total == 3);
@@ -396,6 +413,7 @@ TEST_CASE("Band and preview expose progress by carrier group and preserve it on 
     fixture.job.request_stop();
     fixture.script.may_read.release();
     CHECK(partial.running);
+    CHECK(partial.generation == 2);
     CHECK(partial.asked == 1);
     REQUIRE(partial.band.size() == 2);
     CHECK(partial.band[0].channels == 2);
@@ -403,6 +421,7 @@ TEST_CASE("Band and preview expose progress by carrier group and preserve it on 
     CHECK(partial.preview == std::vector<std::string>{"New", "Another"});
     const auto cancelled = fixture.ended();
     CHECK(cancelled.outcome == ScanOutcome::interrupted);
+    CHECK(cancelled.generation == 2);
     CHECK(cancelled.band == partial.band);
     CHECK(cancelled.preview == partial.preview);
     CHECK(fixture.persistence.saves == 1);
@@ -411,6 +430,7 @@ TEST_CASE("Band and preview expose progress by carrier group and preserve it on 
     REQUIRE(fixture.job.start().has_value());
     const auto resumed = fixture.ended();
     CHECK(resumed.outcome == ScanOutcome::completed);
+    CHECK(resumed.generation == 3);
     CHECK(resumed.resumed_from == 1);
     REQUIRE(resumed.band.size() == 2);
     CHECK(resumed.band[0].channels == 2);
@@ -502,4 +522,36 @@ TEST_CASE("Discovered band entries append in order and stop at plan plus sixty-f
         CHECK(status.band[at].frequency.hertz() == 600000000 + (at - 2) * 1000000);
         CHECK(status.band[at].channels == 0);
     }
+}
+
+TEST_CASE("Scan generations advance only after the durable start reservation", "[application][scan][job][generation]")
+{
+    Fixture fixture(two_carriers(), std::chrono::steady_clock::now, 41);
+    CHECK(fixture.job.status().generation == 41);
+    fixture.persistence.fail_begin = true;
+    const auto refused = fixture.job.start();
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == ScanStartError::persistence_refused);
+    CHECK(fixture.job.status().generation == 41);
+    CHECK(fixture.job.status().start_refusal == ScanStartError::persistence_refused);
+    CHECK(fixture.script.tunes == 0);
+    fixture.persistence.fail_begin = false;
+    REQUIRE(fixture.job.start());
+    CHECK(fixture.ended().generation == 42);
+    CHECK_FALSE(fixture.job.status().start_refusal);
+    REQUIRE(fixture.job.start());
+    CHECK(fixture.ended().generation == 43);
+    CHECK(fixture.persistence.initial_mapping.size() == 2);
+}
+
+TEST_CASE("An exhausted scan generation never starts a tuner or wraps", "[application][scan][job][generation]")
+{
+    const auto maximum = (std::numeric_limits<std::uint64_t>::max)();
+    Fixture fixture(two_carriers(), std::chrono::steady_clock::now, maximum);
+    const auto refused = fixture.job.start();
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == ScanStartError::generation_exhausted);
+    CHECK(fixture.job.status().generation == maximum);
+    CHECK(fixture.script.tunes == 0);
+    CHECK(fixture.sharing.lease<ViewerClaim>(key(498'000'000)).has_value());
 }

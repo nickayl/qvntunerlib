@@ -26,7 +26,8 @@ using Channel = application::Channel;
 constexpr std::size_t maximum_bytes = 16 * 1024 * 1024;
 constexpr std::size_t maximum_channels = 10000;
 constexpr std::size_t maximum_name = 4096;
-constexpr unsigned version = 1;
+constexpr unsigned legacy_version = 1;
+constexpr unsigned version = 2;
 
 /// @brief Writes all tuning fields through the multiplex hierarchy's pure visitor.
 class CarrierDocument final : public domain::MultiplexVisitor<Json> {
@@ -104,11 +105,19 @@ public:
     return parsed->multiplex();
 }
 
-[[nodiscard]] std::vector<Channel> read_channels(const Json& document)
+struct Snapshot {
+    std::vector<Channel> channels;
+    std::uint64_t generation;
+};
+
+[[nodiscard]] Snapshot read_snapshot(const Json& document)
 {
-    if (unsigned_value(document.at("version"), std::numeric_limits<unsigned>::max()) != version) {
+    const auto stored_version = unsigned_value(document.at("version"), std::numeric_limits<unsigned>::max());
+    if (stored_version != legacy_version && stored_version != version) {
         throw std::invalid_argument("snapshot version unsupported");
     }
+    const auto generation = stored_version == legacy_version ? std::uint64_t{0} :
+        unsigned_value(document.at("scanGeneration"), (std::numeric_limits<std::uint64_t>::max)());
     const auto& entries = document.at("channels");
     if (!entries.is_array() || entries.size() > maximum_channels) {
         throw std::invalid_argument("snapshot channel count outside bound");
@@ -141,10 +150,10 @@ public:
         channels.push_back(Channel{application::NumberedService{application::ScannedService{
             network, transport, domain::ServiceId(service), lcn, std::move(name), identity}, number}, std::move(carrier)});
     }
-    return channels;
+    return {std::move(channels), generation};
 }
 
-[[nodiscard]] Json write_channels(std::span<const Channel> channels)
+[[nodiscard]] Json write_channels(std::span<const Channel> channels, std::uint64_t generation)
 {
     if (channels.size() > maximum_channels) { throw std::invalid_argument("too many channels for snapshot"); }
     Json entries = Json::array();
@@ -159,7 +168,7 @@ public:
             {"service", service.service.value()}, {"lcn", service.lcn ? Json(service.lcn->value()) : Json(nullptr)}, {"name", service.name},
             {"carrier", channel.carrier->accept(carrier)}});
     }
-    return {{"version", version}, {"channels", std::move(entries)}};
+    return {{"version", version}, {"scanGeneration", generation}, {"channels", std::move(entries)}};
 }
 
 } // namespace
@@ -223,21 +232,49 @@ std::vector<Channel> FileLineupPersistence::load() noexcept
             if (event == Json::parse_event_t::object_end) { object_keys.erase(depth + 1); }
             return true;
         };
-        return read_channels(Json::parse(contents, bounded));
+        auto snapshot = read_snapshot(Json::parse(contents, bounded));
+        generation_ = (std::max)(generation_, snapshot.generation);
+        return std::move(snapshot.channels);
     } catch (const std::exception&) {
         warn_once(reject_file() ? "is malformed or unsupported; kept aside" : "is malformed or unsupported; could not keep it aside");
         return {};
     }
 }
 
+std::uint64_t FileLineupPersistence::generation() const noexcept
+{
+    const std::scoped_lock lock(mutex_);
+    return generation_;
+}
+
+std::expected<std::uint64_t, application::ScanGenerationError> FileLineupPersistence::begin_scan(std::span<const Channel> channels) noexcept
+{
+    const std::scoped_lock lock(mutex_);
+    if (generation_ == (std::numeric_limits<std::uint64_t>::max)()) {
+        return std::unexpected(application::ScanGenerationError::exhausted);
+    }
+    const auto next = generation_ + 1;
+    if (const auto stored = persist(channels, next); !stored) {
+        warn_once("could not persist the next scan generation");
+        return std::unexpected(application::ScanGenerationError::storage_refused);
+    }
+    generation_ = next;
+    return next;
+}
+
 std::expected<void, std::string> FileLineupPersistence::save(std::span<const Channel> channels) noexcept
 {
     if (channels.empty()) { return {}; }
+    const std::scoped_lock lock(mutex_);
+    return persist(channels, generation_);
+}
+
+std::expected<void, std::string> FileLineupPersistence::persist(std::span<const Channel> channels, std::uint64_t generation) noexcept
+{
     try {
-        const std::scoped_lock lock(mutex_);
-        auto document = write_channels(channels);
+        auto document = write_channels(channels, generation);
         // Apply the same invariants before writing and restoring.
-        static_cast<void>(read_channels(document));
+        static_cast<void>(read_snapshot(document));
         const auto contents = document.dump();
         if (contents.size() > maximum_bytes) { throw std::invalid_argument("snapshot oversized"); }
         return AtomicSnapshotFile(path_).replace(contents);

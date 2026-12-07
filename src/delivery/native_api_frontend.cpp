@@ -45,8 +45,8 @@ std::string described(const application::ScanStatus& status)
     }
     preview += ']';
     const auto resumed = status.resumed_from ? std::to_string(*status.resumed_from) : "null";
-    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}","resumedFrom":{},"issues":{},"band":{},"preview":{}}})",
-        status.running, status.asked, status.total, status.services, application::code_of(status.outcome), resumed, issues, band, preview);
+    return std::format(R"({{"running":{},"asked":{},"total":{},"services":{},"outcome":"{}","resumedFrom":{},"issues":{},"band":{},"preview":{},"generation":{}}})",
+        status.running, status.asked, status.total, status.services, application::code_of(status.outcome), resumed, issues, band, preview, status.generation);
 }
 
 std::string usb_id(std::optional<std::uint16_t> id)
@@ -61,17 +61,17 @@ std::string refused(std::string_view code)
 } // namespace
 
 NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup,
-    application::ScanControl& scans, application::RecordingLeases& recordings, std::string token, const application::SignalBoard& signal, const application::DeviceInventory& devices,
+    application::ScanControl& scans, application::RecordingLeases& recordings, std::string token, const application::SignalReadings& signal, const application::DeviceInventory& devices,
     std::shared_ptr<spdlog::logger> logger,
-    std::chrono::milliseconds signal_pace)
+    std::chrono::milliseconds signal_pace, LogFailures log_failures)
     : HttpDeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), recordings_(recordings), token_(std::move(token)), signal_(signal),
-      devices_(devices), signal_pace_(signal_pace)
+      devices_(devices), signal_pace_(signal_pace), log_failures_(std::move(log_failures))
 {
 }
 
 NativeApiFrontend::~NativeApiFrontend()
 {
-    // The routes read members of this leaf: serving ends before they go.
+    // Stop before destroying route dependencies.
     stop();
 }
 
@@ -93,7 +93,16 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.set_content(document, "application/xml; charset=utf-8");
     });
     server.Get("/api/v1/health", [this](const httplib::Request&, httplib::Response& response) {
-        response.set_content(std::format(R"({{"status":"ok","api":1,"lineup":"{}","version":"{}"}})", code_of(lineup_.origin()), product_version), json);
+        auto document = std::format(R"({{"status":"ok","api":1,"lineup":"{}","version":"{}"}})", code_of(lineup_.origin()), product_version);
+        if (const auto refusal = scans_.status().start_refusal) {
+            document.insert(document.size() - 1, std::format(R"(,"scanRefusal":"{}")", application::code_of(*refusal)));
+        }
+        if (log_failures_) {
+            if (const auto count = log_failures_(); count != 0) {
+                document.insert(document.size() - 1, std::format(R"(,"logFailures":{})", count));
+            }
+        }
+        response.set_content(std::move(document), json);
     });
     server.Get("/api/v1/lineup", [this](const httplib::Request&, httplib::Response& response) {
         std::string document = "[";
@@ -196,7 +205,17 @@ void NativeApiFrontend::mount(httplib::Server& server)
         }
         if (const auto started = scans_.start(); !started) {
             SPDLOG_LOGGER_INFO(&log(), "A scan was not started: {}.", application::code_of(started.error()));
-            response.status = httplib::StatusCode::Conflict_409;
+            switch (started.error()) {
+            case application::ScanStartError::already_running:
+            case application::ScanStartError::tuner_busy:
+            case application::ScanStartError::generation_exhausted:
+                response.status = httplib::StatusCode::Conflict_409;
+                break;
+            case application::ScanStartError::persistence_refused:
+            case application::ScanStartError::worker_unavailable:
+                response.status = httplib::StatusCode::ServiceUnavailable_503;
+                break;
+            }
             response.set_content(refused(application::code_of(started.error())), json);
             return;
         }
@@ -264,7 +283,7 @@ bool NativeApiFrontend::carries_token(const httplib::Request& request) const
     if (token_.empty() || sent.size() != bearer.size() + token_.size() || !sent.starts_with(bearer)) {
         return false;
     }
-    // Every character is compared, so the time taken says nothing of where they differ.
+    // Compare every character without an early exit.
     unsigned difference = 0;
     for (std::size_t at = 0; at < token_.size(); ++at) {
         difference |= static_cast<unsigned>(sent[bearer.size() + at] ^ token_[at]);

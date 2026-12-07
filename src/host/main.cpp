@@ -1,4 +1,4 @@
-// Scans the carriers named on the command line and serves the channels found as an HDHomeRun device.
+/// @file Native tuner host composition root.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -36,6 +36,7 @@
 #include "host/file_lineup_persistence.hpp"
 #include "host/host_lifecycles.hpp"
 #include "host/logger_telemetry.hpp"
+#include "host/log_failure_counter.hpp"
 #include "host/repeat_log_sink.hpp"
 #include "host/sentry_sink_factory.hpp"
 #include "host/host_options.hpp"
@@ -62,7 +63,7 @@ struct InitialScanResult {
     bool interrupted;
 };
 
-// Keeps the process logger alive only while host resources use it.
+/// @brief Retains the process logger for the host lifetime.
 class DefaultLoggerScope final {
 public:
     explicit DefaultLoggerScope(std::shared_ptr<spdlog::logger> logger) : previous_(spdlog::default_logger())
@@ -72,7 +73,12 @@ private:
     std::shared_ptr<spdlog::logger> previous_;
 };
 
-// Scans once with a tuner of its own, which is closed before any channel is opened.
+/// @brief Scans the configured carrier groups with a dedicated tuner.
+/// @param backend The selected tuner backend.
+/// @param groups The carrier alternatives to scan.
+/// @param log The host logger.
+/// @param lifecycle The host cancellation role.
+/// @return The resulting line-up and interruption state.
 InitialScanResult scan(const application::TunerBackend& backend, std::vector<application::CarrierAlternatives> groups, spdlog::logger& log,
     const application::HostLifecycle& lifecycle)
 {
@@ -92,7 +98,13 @@ InitialScanResult scan(const application::TunerBackend& backend, std::vector<app
     return {application::LineupAssembler().assemble(report, checkpoint.locked_carriers), report.interrupted};
 }
 
-// Listens to each carrier a channel came from, so the first guide asked is not empty.
+/// @brief Collects initial guide events from the line-up carriers.
+/// @param options The effective host configuration.
+/// @param lineup The scanned or restored line-up.
+/// @param reception The multiplex reception factory.
+/// @param events The guide store.
+/// @param log The host logger.
+/// @param lifecycle The host cancellation role.
 void listen_for_guide(const host::HostOptions& options, const application::Lineup& lineup,
     application::ReceptionFactory& reception, const application::GuideStore& events, spdlog::logger& log,
     const application::HostLifecycle& lifecycle)
@@ -128,7 +140,9 @@ void listen_for_guide(const host::HostOptions& options, const application::Lineu
     }
 }
 
-// The secret that lets a request start a scan; too short a one is not used.
+/// @brief Reads the optional authorization token.
+/// @param log The host logger.
+/// @return The token, or an empty string if absent or too short.
 std::string token_from_environment(spdlog::logger& log)
 {
     const char* const value = std::getenv("QVNTUNER_TOKEN");
@@ -167,6 +181,8 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const auto log = std::make_shared<spdlog::logger>("qvntuner", capped);
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
+    const auto log_failures = std::make_shared<host::LogFailureCounter<>>();
+    log->set_error_handler([log_failures](const std::string&) noexcept { log_failures->record(); });
     const DefaultLoggerScope default_logger(log);
     if (!external) { SPDLOG_LOGGER_WARN(log, "External telemetry unavailable."); }
     if (data_log_failed) {
@@ -203,16 +219,23 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     application::Lineup lineup;
     lineup.replace_restored(persistence->load());
     host::LoggerTelemetry telemetry(log);
+    std::optional<application::ScanStartError> initial_refusal;
     if (!service && !child) {
-        auto result = scan(backend, options->carrier_plan->groups(), *log, lifecycle);
-        if (!lifecycle.stop_requested() && !result.channels.empty()) {
-            if (!result.interrupted) {
-                if (const auto stored = persistence->save(result.channels); !stored) {
-                    telemetry.report(application::TelemetryLevel::warning, "scan.persistence", stored.error());
+        const auto generation = persistence->begin_scan(lineup.snapshot());
+        if (!generation) {
+            initial_refusal = application::scan_start_error(generation.error());
+            SPDLOG_LOGGER_WARN(log, "The initial scan was refused: {}.", application::code_of(*initial_refusal));
+        } else {
+            auto result = scan(backend, options->carrier_plan->groups(), *log, lifecycle);
+            if (!lifecycle.stop_requested() && !result.channels.empty()) {
+                if (!result.interrupted) {
+                    if (const auto stored = persistence->save(result.channels); !stored) {
+                        telemetry.report(application::TelemetryLevel::warning, "scan.persistence", stored.error());
+                    }
+                    lineup.replace(std::move(result.channels));
+                } else if (lineup.origin() == application::LineupOrigin::empty) {
+                    lineup.replace(std::move(result.channels));
                 }
-                lineup.replace(std::move(result.channels));
-            } else if (lineup.origin() == application::LineupOrigin::empty) {
-                lineup.replace(std::move(result.channels));
             }
         }
     }
@@ -241,10 +264,11 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const application::LineupGuide guide(lineup, events);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase rescan(numbering, [] { std::this_thread::sleep_for(busy_wait); });
-    application::ScanJob scans(rescan, sharing, lineup, *persistence, telemetry, options->carrier_plan->groups(), [&backend](std::size_t tuner) { return backend.tuner(tuner); });
+    application::ScanJob scans(rescan, sharing, lineup, *persistence, telemetry, options->carrier_plan->groups(), [&backend](std::size_t tuner) { return backend.tuner(tuner); }, std::chrono::steady_clock::now, initial_refusal);
     delivery::SystemRecordingLeaseIds ids;
     application::TunedChannelStreams streams(lineup, sharing, reception, ids, viewer_backlog_bytes);
-    delivery::NativeApiFrontend api(guide, lineup, scans, streams, token, signal, *inventory, log);
+    delivery::NativeApiFrontend api(guide, lineup, scans, streams, token, signal, *inventory, log,
+        delivery::NativeApiFrontend::default_signal_pace, [log_failures]() noexcept { return log_failures->value(); });
     const auto api_port = api.start(options->listen, options->api_port);
     if (!api_port) {
         SPDLOG_LOGGER_ERROR(log, "The guide could not be served: {}.", delivery::code_of(api_port.error()));
@@ -305,7 +329,7 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     lifecycle.ready(application::ReadyNotice{delivery::NativeApiFrontend::version, *port, *api_port});
     if (service && !lifecycle.stop_requested()) {
         if (const auto started = scans.start(); !started) {
-            SPDLOG_LOGGER_WARN(log, "The service could not start its initial scan.");
+            SPDLOG_LOGGER_WARN(log, "The service could not start its initial scan: {}.", application::code_of(started.error()));
         }
     }
     while (!lifecycle.stop_requested()) {

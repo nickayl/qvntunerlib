@@ -29,8 +29,8 @@ enum : int32_t { QVN_TD_OK = 0, QVN_TD_BUSY = 1, QVN_TD_NO_SIGNAL = 2, QVN_TD_GO
 enum : int32_t { QVN_TD_SOURCE_DEVICE = 0, QVN_TD_SOURCE_RECORDING = 1 };
 /** @brief Satellite polarisation. */
 enum : int32_t { QVN_TD_HORIZONTAL = QVN_NATIVE_HORIZONTAL, QVN_TD_VERTICAL = QVN_NATIVE_VERTICAL, QVN_TD_LEFT = QVN_NATIVE_LEFT, QVN_TD_RIGHT = QVN_NATIVE_RIGHT };
-/** @brief Notices emitted without any instance identifier. */
-enum : int32_t { QVN_TD_NOTICE_BDA_UNKNOWN = 1, QVN_TD_NOTICE_BDA_UNCALIBRATED = 2, QVN_TD_NOTICE_BDA_MALFORMED = 3, QVN_TD_NOTICE_QUALITY_AVAILABLE = 4, QVN_TD_NOTICE_QUALITY_UNAVAILABLE = 5 };
+/** @brief Notices emitted without instance identifiers; stream end and failure describe reception termination. */
+enum : int32_t { QVN_TD_NOTICE_BDA_UNKNOWN = 1, QVN_TD_NOTICE_BDA_UNCALIBRATED = 2, QVN_TD_NOTICE_BDA_MALFORMED = 3, QVN_TD_NOTICE_QUALITY_AVAILABLE = 4, QVN_TD_NOTICE_QUALITY_UNAVAILABLE = 5, QVN_TD_NOTICE_STREAM_ENDED = 6, QVN_TD_NOTICE_STREAM_FAILED = 7 };
 /** @brief Delivery identifiers; a PLP of -1 means no selection. */
 enum : int32_t { QVN_TD_TERRESTRIAL = QVN_NATIVE_TERRESTRIAL, QVN_TD_CABLE = QVN_NATIVE_CABLE, QVN_TD_SATELLITE = QVN_NATIVE_SATELLITE, QVN_TD_ATSC = QVN_NATIVE_ATSC };
 /** @brief Measure units; absent means that the driver supplies no value. */
@@ -78,6 +78,8 @@ QVN_TD_API uint32_t QVN_TD_CALL qvn_td_minor_version(void);
  * @details Register before opening handles, clear after joining all receivers. Notices before
  * registration are lost; registration reports the SDK quality capability. The callback may run
  * on any thread; it must not throw or reenter.
+ * Replacing or clearing drains in-flight notices before returning.
+ * Calling from a notice callback returns QVN_TD_INVALID_REQUEST.
  */
 [[nodiscard]] QVN_TD_API int32_t QVN_TD_CALL qvn_td_set_notice_cb(void*, qvn_td_notice_cb);
 /** @brief Creates a tuner on the calling thread; null on failure. Source kind selects a device or recording. */

@@ -3,6 +3,9 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -10,9 +13,11 @@
 #include <spdlog/formatter.h>
 #include <spdlog/logger.h>
 #include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/sinks/base_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 
 #include "host/repeat_log_sink.hpp"
+#include "host/log_failure_counter.hpp"
 
 using qvn::host::RepeatGate;
 using qvn::host::RepeatLogSink;
@@ -127,4 +132,28 @@ TEST_CASE("Renewed source windows report their suppressed messages exactly once"
     REQUIRE(notice != std::string::npos);
     CHECK(written.find("similar suppressed", notice + 35) == std::string::npos);
     CHECK(std::ranges::count(written, '\n') == 7);
+}
+
+TEST_CASE("Logger failures increment the counter without propagating and it saturates under replay", "[host][logging]")
+{
+    class ThrowingSink final : public spdlog::sinks::base_sink<std::mutex> {
+        void sink_it_(const log_msg&) override { throw std::runtime_error("fixture confidential diagnostic"); }
+        void flush_() override {}
+    };
+    qvn::host::LogFailureCounter<> counter;
+    spdlog::logger logger("failure-fixture", std::make_shared<ThrowingSink>());
+    logger.set_error_handler([&](const std::string&) noexcept { counter.record(); });
+    CHECK_NOTHROW(logger.warn("one failed sink"));
+    CHECK(counter.value() == 1);
+    std::vector<std::jthread> producers;
+    for (unsigned worker = 0; worker < 4; ++worker) {
+        producers.emplace_back([&] { for (unsigned event = 0; event < 100; ++event) { counter.record(); } });
+    }
+    producers.clear();
+    CHECK(counter.value() == 401);
+    qvn::host::LogFailureCounter<std::uint8_t> saturated;
+    for (unsigned event = 0; event < 300; ++event) { saturated.record(); }
+    CHECK(saturated.value() == (std::numeric_limits<std::uint8_t>::max)());
+    saturated.record();
+    CHECK(saturated.value() == (std::numeric_limits<std::uint8_t>::max)());
 }

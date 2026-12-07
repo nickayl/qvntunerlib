@@ -4,18 +4,20 @@ Served by `NativeApiFrontend`; every path starts with `/api/v1`. JSON is UTF-8; 
 
 | Method and path | Answer | Refusals |
 |---|---|---|
-| `GET /health` | `{"status":"ok","api":1,"lineup":"<origin>","version":"<SemVer>"}`; origin `empty`, `restored`, or `scanned`; product version is independent of API version | |
+| `GET /health` | `{"status":"ok","api":1,"lineup":"<origin>","version":"<SemVer>"}`; origin `empty`, `restored`, or `scanned`; product version is independent of API version; optional `scanRefusal` names the last refused scan start, omitted after an accepted start; optional `logFailures` counts logger errors, omitted at zero | |
 | `GET /devices` | `[{"name","detail","systems":[...],"vendorId","productId"}]; IDs are four lowercase hexadecimal digits or null`, as the machine has them now | |
 | `GET /lineup` | `[{"number","name","originalNetwork","transportStream","service"}]` | |
 | `GET /guide.xml` | XMLTV; channel ids are the line-up numbers | |
-| `GET /scan` | `{"running","asked","total","services","outcome","resumedFrom","issues","band","preview"}; resumedFrom is null or a group count; issues are [{"frequency","delivery","plp","code"}]`; outcome `none`, `completed`, `interrupted`, `nothing_found` | |
-| `POST /scan` | 202 with the status above | 401 `token.invalid`, 403 `scan.disabled`, 409 `scan.already_running` or `tuner.busy` |
+| `GET /scan` | `{"running","asked","total","services","outcome","resumedFrom","issues","band","preview","generation"}; resumedFrom is null or a group count; issues are [{"frequency","delivery","plp","code"}]`; outcome `none`, `completed`, `interrupted`, `nothing_found` | |
+| `POST /scan` | 202 with the status above | 401 `token.invalid`, 403 `scan.disabled`, 409 `scan.already_running`, `tuner.busy` or `scan.generation_exhausted`; 503 `scan.persistence_refused` or `scan.worker_unavailable` |
 | `DELETE /scan` | 204, including no running scan; cancellation requests do not wait for the tuner | 401 `token.invalid`, 403 `scan.disabled` |
 | `GET /signal` | `[{"tuner","open":false}]` or `{"tuner","open":true,"locked","strength","noiseRatio","quality"}`; a measure is `{"value","unit"}` with unit `counter`, `percent` or `millidecibel`, or `null`; quality is a percent measure distinct from the noise ratio | |
 | `GET /signal` with `Accept: text/event-stream` | the same document as one `data:` event a second | |
 | `POST /recordings/leases` with `{"channel":<number>}` | 201 `{"lease":"<id>","channel":<number>,"tuner":<index>}` | 400 `recording.invalid`, 404 `channel.unknown`, 409 `tuner.busy`, 401 `token.invalid`, 403 `recording.disabled`, 503 `tuner.failed` |
 | `GET /recordings/leases` | 200 array of lease descriptors | 401 `token.invalid`, 403 `recording.disabled` |
 | `DELETE /recordings/leases/<id>` | 204, including absent or already released ids | 401 `token.invalid`, 403 `recording.disabled` |
+
+`generation` is an unsigned 64-bit integer. It is zero before the first accepted start, increments on every accepted start including a resumed or aborted scan, and survives restart when a data directory is configured. A refusal before generation reservation does not advance it.
 
 All recording lease routes require the bearer token. IDs are opaque 128-bit capabilities, hex encoded, never logged, and not cached; a lease that never opens a stream expires after 60 seconds. Opening a recording keeps same-multiplex viewers sharing; a recording takes a viewer or a scan from another multiplex, interrupting the scan before tuning. `GET /auto/v<number>?lease=<id>` streams the claimed channel without a bearer token: 404 `lease.unknown` for an absent or expired id, 409 `lease.channel_mismatch` when the number differs. Release ends the recording stream without ending same-multiplex viewers.
 

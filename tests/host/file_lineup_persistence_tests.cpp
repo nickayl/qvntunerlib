@@ -1,6 +1,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -208,4 +210,84 @@ TEST_CASE("Empty failed scans never replace restored channels or their origin", 
     lineup.replace({});
     CHECK(lineup.origin() == application::LineupOrigin::scanned);
     CHECK(lineup.channel(2).has_value());
+}
+
+TEST_CASE("A legacy line-up and each accepted scan generation survive reopening", "[host][lineup][generation]")
+{
+    SnapshotFixture fixture;
+    fixture.write(R"({"version":1,"channels":[{"number":1,"network":12,"transport":34,"service":1,"lcn":1,"name":"A","carrier":{"delivery":"terrestrial","frequency":546000000,"bandwidth":8000000,"generation":1,"plp":null}}]})");
+    const auto previous = fixture.store.load();
+    REQUIRE(previous.size() == 1);
+    CHECK(fixture.store.generation() == 0);
+    REQUIRE(fixture.store.begin_scan(previous) == 1);
+    host::FileLineupPersistence reopened(fixture.directory, fixture.logger);
+    auto restored = reopened.load();
+    REQUIRE(restored.size() == 1);
+    CHECK(reopened.generation() == 1);
+    CHECK(restored.front().numbered.service.name == "A");
+    REQUIRE(reopened.begin_scan(restored) == 2);
+    REQUIRE(reopened.save({}));
+    host::FileLineupPersistence after_abort(fixture.directory, fixture.logger);
+    CHECK(after_abort.load().size() == 1);
+    CHECK(after_abort.generation() == 2);
+    REQUIRE(after_abort.begin_scan(after_abort.load()) == 3);
+}
+
+TEST_CASE("An empty first scan persists its generation and a failed write never advances it", "[host][lineup][generation]")
+{
+    SnapshotFixture fixture;
+    REQUIRE(fixture.store.begin_scan({}) == 1);
+    host::FileLineupPersistence reopened(fixture.directory, fixture.logger);
+    CHECK(reopened.load().empty());
+    CHECK(reopened.generation() == 1);
+    fixture.write(R"({"version":2,"scanGeneration":18446744073709551615,"channels":[]})");
+    const auto saturated = fixture.bytes();
+    host::FileLineupPersistence exhausted(fixture.directory, fixture.logger);
+    CHECK(exhausted.load().empty());
+    const auto maximum = (std::numeric_limits<std::uint64_t>::max)();
+    CHECK(exhausted.generation() == maximum);
+    const auto overflow = exhausted.begin_scan({});
+    REQUIRE_FALSE(overflow);
+    CHECK(overflow.error() == qvn::application::ScanGenerationError::exhausted);
+    CHECK(exhausted.generation() == maximum);
+    CHECK(fixture.bytes() == saturated);
+    CHECK(fs::remove(fixture.file()));
+    REQUIRE(fs::create_directory(fixture.file()));
+    const auto refused = reopened.begin_scan({});
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error() == qvn::application::ScanGenerationError::storage_refused);
+    CHECK(reopened.generation() == 1);
+
+}
+
+TEST_CASE("Concurrent generation reservations serialize through the same snapshot", "[host][lineup][generation]")
+{
+    SnapshotFixture fixture;
+    auto one = std::async(std::launch::async, [&] { return fixture.store.begin_scan({}); });
+    auto two = std::async(std::launch::async, [&] { return fixture.store.begin_scan({}); });
+    const auto first = one.get();
+    const auto second = two.get();
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK((*first == 1 || *first == 2));
+    CHECK((*second == 1 || *second == 2));
+    CHECK(*first != *second);
+    host::FileLineupPersistence reopened(fixture.directory, fixture.logger);
+    CHECK(reopened.load().empty());
+    CHECK(reopened.generation() == 2);
+}
+
+TEST_CASE("Version two snapshots refuse absent, fractional or out of range generations", "[host][lineup][generation]")
+{
+    SnapshotFixture fixture;
+    for (const std::string_view invalid : {
+        R"({"version":2,"channels":[]})",
+        R"({"version":2,"scanGeneration":-1,"channels":[]})",
+        R"({"version":2,"scanGeneration":1.5,"channels":[]})",
+        R"({"version":2,"scanGeneration":18446744073709551616,"channels":[]})"}) {
+        fixture.write(invalid);
+        CHECK(fixture.store.load().empty());
+        CHECK(fixture.store.generation() == 0);
+        CHECK_FALSE(fs::exists(fixture.file()));
+    }
 }

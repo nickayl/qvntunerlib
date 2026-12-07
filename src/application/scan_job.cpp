@@ -21,16 +21,18 @@ std::vector<CarrierAlternatives> singleton_groups(std::vector<std::shared_ptr<co
 } // namespace
 
 ScanJob::ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
-    Telemetry& telemetry, std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners, Clock clock)
-    : ScanJob(scan, sharing, lineup, persistence, telemetry, singleton_groups(std::move(carriers)), std::move(tuners), std::move(clock)) {}
+    Telemetry& telemetry, std::vector<std::shared_ptr<const domain::Multiplex>> carriers, TunerFactory tuners, Clock clock, std::optional<ScanStartError> initial_refusal)
+    : ScanJob(scan, sharing, lineup, persistence, telemetry, singleton_groups(std::move(carriers)), std::move(tuners), std::move(clock), initial_refusal) {}
 
 ScanJob::ScanJob(const ScanUseCase& scan, MultiplexSharing& sharing, Lineup& lineup, LineupPersistence& persistence,
-    Telemetry& telemetry, std::vector<CarrierAlternatives> groups, TunerFactory tuners, Clock clock)
+    Telemetry& telemetry, std::vector<CarrierAlternatives> groups, TunerFactory tuners, Clock clock, std::optional<ScanStartError> initial_refusal)
     : scan_(scan), sharing_(sharing), lineup_(lineup), persistence_(persistence), telemetry_(telemetry),
       configured_groups_(std::move(groups)), tuners_(std::move(tuners)), clock_(std::move(clock))
 {
     status_.band = make_band(configured_groups_);
     status_.total = status_.band.size();
+    status_.generation = persistence_.generation();
+    status_.start_refusal = initial_refusal;
 }
 
 std::vector<ScanBandEntry> ScanJob::make_band(std::span<const CarrierAlternatives> groups) const
@@ -44,9 +46,17 @@ std::vector<ScanBandEntry> ScanJob::make_band(std::span<const CarrierAlternative
 std::expected<void, ScanStartError> ScanJob::start()
 {
     const std::scoped_lock lock(mutex_);
-    if (status_.running) { return std::unexpected(ScanStartError::already_running); }
+    const auto refuse = [this](ScanStartError error) {
+        status_.start_refusal = error;
+        return std::unexpected(error);
+    };
+    if (status_.running) { return refuse(ScanStartError::already_running); }
     auto lease = sharing_.reserve();
-    if (!lease) { return std::unexpected(ScanStartError::tuner_busy); }
+    if (!lease) { return refuse(ScanStartError::tuner_busy); }
+    const auto complete = lineup_.snapshot();
+    const auto generation = persistence_.begin_scan(complete);
+    if (!generation) { return refuse(scan_start_error(generation.error())); }
+    status_.generation = *generation;
     const auto now = clock_();
     const bool fresh_checkpoint = interrupted_at_ && now >= *interrupted_at_ && now - *interrupted_at_ <= checkpoint_lifetime;
     const bool continuing = fresh_checkpoint && status_.outcome == ScanOutcome::interrupted && checkpoint_.next_group <= groups_.size();
@@ -57,10 +67,18 @@ std::expected<void, ScanStartError> ScanJob::start()
     auto band = continuing ? std::move(status_.band) : make_band(groups_);
     auto preview = continuing ? std::move(status_.preview) : std::vector<std::string>{};
     status_ = ScanStatus{true, checkpoint_.next_group, groups_.size(), checkpoint_.found.size(), status_.outcome,
-        continuing ? std::optional(checkpoint_.next_group) : std::nullopt, checkpoint_.reported_issues(), std::move(band), std::move(preview)};
+        continuing ? std::optional(checkpoint_.next_group) : std::nullopt, checkpoint_.reported_issues(), std::move(band), std::move(preview), *generation};
     committing_ = false;
-    scanning_ = std::jthread([this](std::stop_token stop, Lease<ScanClaim> held) { run(std::move(stop), std::move(held)); },
-        std::move(*lease));
+    try {
+        scanning_ = std::jthread([this](std::stop_token stop, Lease<ScanClaim> held) { run(std::move(stop), std::move(held)); },
+            std::move(*lease));
+    } catch (const std::exception&) {
+        status_.running = false;
+        status_.outcome = ScanOutcome::interrupted;
+        interrupted_at_ = now;
+        telemetry_.report(TelemetryLevel::error, "scan.worker", "scan worker could not be created");
+        return refuse(ScanStartError::worker_unavailable);
+    }
     return {};
 }
 
