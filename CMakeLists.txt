@@ -9,7 +9,7 @@ set(ENV{VCPKG_DOWNLOADS} "${CMAKE_BINARY_DIR}/vcpkg-downloads")
 file(MAKE_DIRECTORY "$ENV{VCPKG_DOWNLOADS}")
 file(COPY_FILE "${_live555_archive}" "$ENV{VCPKG_DOWNLOADS}/live.2026.11.27.tar.gz" ONLY_IF_DIFFERENT)
 
-project(qvntuner VERSION 0.3.0 LANGUAGES CXX)
+project(qvntuner VERSION 0.4.0 LANGUAGES CXX)
 
 # GCC is the reference compiler and takes C++26; MSVC names no such dialect and takes its latest.
 if(MSVC)
