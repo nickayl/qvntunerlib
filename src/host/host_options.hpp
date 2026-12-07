@@ -47,12 +47,23 @@ public:
     static constexpr std::string_view usage =
         "usage: qvntuner (--carrier <hertz>... | --emulate <file.ts>) [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
-        "                [--discovery] [--verbose]\n";
+        "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.
     /// @return The options, or a sentence naming the first argument refused. A carrier or a recording is required, not both, and the two ports differ.
     [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
+
+    /// @brief Reads arguments and the optional file named by --config.
+    /// @param arguments Arguments following the program name.
+    /// @return Effective options or a named refusal.
+    [[nodiscard]] std::expected<HostOptions, std::string> read_with_file(std::span<const std::string_view> arguments) const;
+
+    /// @brief Reads configuration text before applying command line overrides.
+    /// @param arguments Arguments without --config.
+    /// @param configuration Key=value text.
+    /// @return Effective options or a named refusal.
+    [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments, std::string_view configuration) const;
 };
 
 } // namespace qvn::host

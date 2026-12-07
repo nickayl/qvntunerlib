@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <charconv>
+#include <fstream>
 #include <optional>
+#include <set>
 
 namespace qvn::host {
 
@@ -43,20 +45,17 @@ template <typename Number>
     return false;
 }
 
-} // namespace
-
-std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const std::string_view> arguments) const
+[[nodiscard]] std::expected<void, std::string> apply(HostOptions& options, bool& named_backend,
+    std::span<const std::string_view> arguments)
 {
-    HostOptions options;
-    bool named_backend = false;
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const std::string_view option = arguments[at];
-        if (option == "--discovery") {
-            options.discovery = true;
+        if (option == "--discovery" || option == "--no-discovery") {
+            options.discovery = option == "--discovery";
             continue;
         }
-        if (option == "--verbose") {
-            options.verbose = true;
+        if (option == "--verbose" || option == "--no-verbose") {
+            options.verbose = option == "--verbose";
             continue;
         }
         if (option != "--carrier" && option != "--emulate" && option != "--backend" && option != "--device" && option != "--listen" && option != "--port" && option != "--api-port" && option != "--guide-seconds"
@@ -64,7 +63,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
             && option != "--name") {
             return std::unexpected("unknown option: " + std::string(option));
         }
-        if (at + 1 == arguments.size()) {
+        if (at + 1 == arguments.size() || arguments[at + 1].starts_with("--")) {
             return std::unexpected("missing value of " + std::string(option));
         }
 
@@ -135,6 +134,11 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
         }
     }
 
+    return {};
+}
+
+[[nodiscard]] std::expected<HostOptions, std::string> finish(HostOptions options, bool named_backend)
+{
     if (!options.emulate.empty() && !options.carriers.empty()) {
         return std::unexpected("--emulate takes the place of --carrier");
     }
@@ -154,6 +158,117 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
         return std::unexpected("--port and --api-port name one port");
     }
     return options;
+}
+
+constexpr std::size_t maximum_configuration_bytes = 65536;
+
+[[nodiscard]] std::string_view trim(std::string_view value)
+{
+    const auto first = value.find_first_not_of(" \t\r");
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    return value.substr(first, value.find_last_not_of(" \t\r") - first + 1);
+}
+
+} // namespace
+
+std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const std::string_view> arguments) const
+{
+    return read(arguments, {});
+}
+
+std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const std::string_view> arguments, std::string_view configuration) const
+{
+    if (configuration.size() > maximum_configuration_bytes) {
+        return std::unexpected("--config exceeds 65536 bytes");
+    }
+    HostOptions options;
+    bool named_backend = false;
+    std::set<std::string_view> keys;
+    for (std::size_t line = 1; !configuration.empty(); ++line) {
+        const auto end = configuration.find('\n');
+        const auto entry = trim(configuration.substr(0, end));
+        configuration.remove_prefix(end == std::string_view::npos ? configuration.size() : end + 1);
+        if (entry.empty() || entry.starts_with('#')) {
+            continue;
+        }
+        const auto prefix = "--config line " + std::to_string(line) + ": ";
+        const auto separator = entry.find('=');
+        if (separator == std::string_view::npos || entry.find('\0') != std::string_view::npos) {
+            return std::unexpected(prefix + "expected key=value");
+        }
+        const auto key = trim(entry.substr(0, separator));
+        const auto value = trim(entry.substr(separator + 1));
+        if (!keys.insert(key).second && key != "carrier") {
+            return std::unexpected(prefix + "duplicate key: " + std::string(key));
+        }
+        std::string option = "--" + std::string(key);
+        std::vector<std::string_view> tokens;
+        if (key == "discovery" || key == "verbose") {
+            if (value == "false") {
+                option = "--no-" + std::string(key);
+            } else if (value != "true") {
+                return std::unexpected(prefix + option + " requires true or false");
+            }
+            tokens = {option};
+        } else {
+            tokens = {option, value};
+        }
+        if (const auto parsed = apply(options, named_backend, tokens); !parsed) {
+            return std::unexpected(prefix + parsed.error());
+        }
+    }
+
+    HostOptions command;
+    bool command_backend = false;
+    if (const auto parsed = apply(command, command_backend, arguments); !parsed) {
+        return std::unexpected(parsed.error());
+    }
+    if (!command.carriers.empty() || !command.emulate.empty()) {
+        options.carriers.clear();
+        options.emulate.clear();
+        if (!command.emulate.empty()) {
+            named_backend = false;
+        }
+    }
+    if (const auto parsed = apply(options, named_backend, arguments); !parsed) {
+        return std::unexpected(parsed.error());
+    }
+    return finish(std::move(options), named_backend);
+}
+
+std::expected<HostOptions, std::string> HostOptionsReader::read_with_file(std::span<const std::string_view> arguments) const
+{
+    std::vector<std::string_view> command;
+    std::optional<std::string> file;
+    for (std::size_t at = 0; at < arguments.size(); ++at) {
+        if (arguments[at] != "--config") {
+            command.push_back(arguments[at]);
+        } else {
+            if (file) {
+                return std::unexpected("duplicate --config");
+            }
+            if (at + 1 == arguments.size() || arguments[at + 1].empty() || arguments[at + 1].starts_with("--")) {
+                return std::unexpected("missing value of --config");
+            }
+            file = arguments[++at];
+        }
+    }
+    if (!file) {
+        return read(command);
+    }
+    std::ifstream input(*file, std::ios::binary);
+    if (!input) {
+        return std::unexpected("--config cannot open: " + *file);
+    }
+    std::string contents(maximum_configuration_bytes + 1, '\0');
+    input.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+    contents.resize(static_cast<std::size_t>(input.gcount()));
+    if (input.bad() || (!input.eof() && input.fail())) {
+        return std::unexpected("--config cannot read: " + *file);
+    }
+    return read(command, contents);
 }
 
 } // namespace qvn::host

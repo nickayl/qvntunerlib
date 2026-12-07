@@ -118,7 +118,7 @@ std::string token_from_environment(spdlog::logger& log)
 int main(int argc, char* argv[])
 {
     const std::vector<std::string_view> arguments(argv + (argc > 0 ? 1 : 0), argv + argc);
-    const auto options = host::HostOptionsReader().read(arguments);
+    const auto options = host::HostOptionsReader().read_with_file(arguments);
     if (!options) {
         std::cerr << options.error() << '\n' << host::HostOptionsReader::usage;
         return 2;

@@ -136,3 +136,48 @@ TEST_CASE("A backend is asked by a lower-case word, and a recording chooses its 
         CHECK_THAT(read({"--carrier", "546000000", "--backend", name}).error(), ContainsSubstring("--backend"));
     }
 }
+TEST_CASE("Configuration and command line share validation and command line precedence", "[host][options]")
+{
+    const std::vector<std::string_view> command{"--carrier", "682000000", "--name", "Office", "--no-discovery"};
+    const auto options = HostOptionsReader().read(command,
+        "# receiver\r\ncarrier=546000000\r\ncarrier=474000000\n name = Living room\nport=6100\n"
+        "discovery=true\nverbose=true\nbackend=satip\ndevice=10.0.0.7\n");
+    REQUIRE(options.has_value());
+    REQUIRE(options->carriers.size() == 1);
+    CHECK(options->carriers.front().hertz() == 682'000'000);
+    CHECK(options->port == 6100);
+    CHECK(options->name == "Office");
+    CHECK(options->backend == "satip");
+    CHECK(options->device == "10.0.0.7");
+    CHECK_FALSE(options->discovery);
+    CHECK(options->verbose);
+}
+
+TEST_CASE("The chosen command line source replaces the configured source", "[host][options]")
+{
+    const std::vector<std::string_view> recording{"--emulate", "mux.ts"};
+    const auto options = HostOptionsReader().read(recording, "carrier=546000000\nbackend=satip\n");
+    REQUIRE(options.has_value());
+    CHECK(options->backend == "recording");
+    CHECK(options->device == "mux.ts");
+    const std::vector<std::string_view> carrier{"--carrier", "546000000"};
+    const auto real = HostOptionsReader().read(carrier, "emulate=mux.ts\n");
+    REQUIRE(real.has_value());
+    CHECK(real->emulate.empty());
+    CHECK(real->backend == "tsduck");
+    CHECK(real->carriers.front().hertz() == 546'000'000);
+}
+
+TEST_CASE("Malformed configuration is refused by line even if overridden", "[host][options]")
+{
+    const std::vector<std::string_view> command{"--carrier", "546000000", "--port", "6100"};
+    for (const std::string_view invalid : {"port=65536", "unknown=1", "discovery=yes", "name", "carrier=0", "name=", "port=--verbose"}) {
+        INFO(invalid);
+        const auto options = HostOptionsReader().read(command, std::string("# comment\n") + std::string(invalid));
+        REQUIRE_FALSE(options.has_value());
+        CHECK_THAT(options.error(), ContainsSubstring("--config line 2"));
+    }
+    CHECK_THAT(HostOptionsReader().read(command, "port=6100\nport=6101").error(), ContainsSubstring("duplicate key: port"));
+    CHECK_THAT(HostOptionsReader().read(command, std::string(65537, 'x')).error(), ContainsSubstring("65536"));
+    CHECK(HostOptionsReader().read(command, std::string("#") + std::string(65535, 'x')).has_value());
+}
