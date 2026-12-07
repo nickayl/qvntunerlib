@@ -8,12 +8,15 @@
 #include <optional>
 #include <set>
 
+#include "application/carrier_grammar.hpp"
+#include "application/european_band_plan.hpp"
+
 namespace qvn::host {
 
 namespace {
 
 constexpr std::size_t longest_name = 64;
-constexpr std::uint64_t emulated_carrier_hertz = 474'000'000;
+constexpr std::string_view emulated_carrier = "474000000";
 constexpr std::uint16_t longest_guide_listen = 600;
 
 // Reads a whole unsigned number in a base, or nothing when any character is left over.
@@ -59,7 +62,7 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
 }
 
 [[nodiscard]] std::expected<void, std::string> apply(HostOptions& options, bool& named_backend,
-    std::span<const std::string_view> arguments, bool literal_values = false)
+    std::vector<std::string>& carrier_specs, std::span<const std::string_view> arguments, bool literal_values = false)
 {
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const std::string_view option = arguments[at];
@@ -92,14 +95,10 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
             }
             options.data = value;
         } else if (option == "--carrier") {
-            const auto hertz = whole<std::uint64_t>(value);
-            const auto frequency = hertz ? domain::Frequency::from_hertz(*hertz) : std::unexpected(domain::ValueError::below_range);
-            if (!frequency) {
+            if (!application::CarrierGrammar::parse(value)) {
                 return std::unexpected(refused);
             }
-            if (std::ranges::find(options.carriers, *frequency) == options.carriers.end()) {
-                options.carriers.push_back(*frequency);
-            }
+            carrier_specs.emplace_back(value);
         } else if (option == "--emulate") {
             if (value.empty()) {
                 return std::unexpected(refused);
@@ -165,13 +164,10 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
     return {};
 }
 
-[[nodiscard]] std::expected<HostOptions, std::string> finish(HostOptions options, bool named_backend)
+[[nodiscard]] std::expected<HostOptions, std::string> finish(HostOptions options, bool named_backend, std::vector<std::string> carrier_specs)
 {
-    if (!options.emulate.empty() && !options.carriers.empty()) {
+    if (!options.emulate.empty() && !carrier_specs.empty()) {
         return std::unexpected("--emulate takes the place of --carrier");
-    }
-    if (options.parent == 0 && options.emulate.empty() && options.carriers.empty()) {
-        return std::unexpected("no carrier to scan");
     }
     if (!options.emulate.empty() && named_backend) {
         return std::unexpected("--emulate chooses the backend itself");
@@ -180,7 +176,14 @@ constexpr std::array<std::string_view, 4> switches{"--discovery", "--no-discover
         options.backend = "recording";
         options.device = options.emulate;
         // The recording is one multiplex: a nominal carrier names it.
-        options.carriers.push_back(*domain::Frequency::from_hertz(emulated_carrier_hertz));
+        carrier_specs.emplace_back(emulated_carrier);
+    }
+    if (carrier_specs.empty()) {
+        options.carrier_plan = std::make_shared<application::EuropeanBandPlan>();
+    } else {
+        auto plan = application::ExplicitCarrierPlan::parse(carrier_specs);
+        if (!plan) { return std::unexpected("--carrier plan was refused"); }
+        options.carrier_plan = std::make_shared<application::ExplicitCarrierPlan>(std::move(*plan));
     }
     if (options.parent != 0) {
         options.listen = "127.0.0.1";
@@ -222,6 +225,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
     }
     HostOptions options;
     bool named_backend = false;
+    std::vector<std::string> carrier_specs;
     std::set<std::string_view> keys;
     for (std::size_t line = 1; !configuration.empty(); ++line) {
         const auto end = configuration.find('\n');
@@ -252,7 +256,7 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
         } else {
             tokens = {option, value};
         }
-        if (const auto parsed = apply(options, named_backend, tokens, true); !parsed) {
+        if (const auto parsed = apply(options, named_backend, carrier_specs, tokens, true); !parsed) {
             return std::unexpected(prefix + parsed.error());
         }
     }
@@ -260,20 +264,21 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
     // Validate source overrides before applying them to file values.
     HostOptions command;
     bool command_backend = false;
-    if (const auto parsed = apply(command, command_backend, arguments); !parsed) {
+    std::vector<std::string> command_carriers;
+    if (const auto parsed = apply(command, command_backend, command_carriers, arguments); !parsed) {
         return std::unexpected(parsed.error());
     }
-    if (!command.carriers.empty() || !command.emulate.empty()) {
-        options.carriers.clear();
+    if (!command_carriers.empty() || !command.emulate.empty()) {
+        carrier_specs.clear();
         options.emulate.clear();
         if (!command.emulate.empty()) {
             named_backend = false;
         }
     }
-    if (const auto parsed = apply(options, named_backend, arguments); !parsed) {
+    if (const auto parsed = apply(options, named_backend, carrier_specs, arguments); !parsed) {
         return std::unexpected(parsed.error());
     }
-    return finish(std::move(options), named_backend);
+    return finish(std::move(options), named_backend, std::move(carrier_specs));
 }
 
 std::expected<HostOptions, std::string> HostOptionsReader::read_with_file(std::span<const std::string_view> arguments) const

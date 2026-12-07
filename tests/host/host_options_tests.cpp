@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "host/host_options.hpp"
+#include "application/multiplex_key.hpp"
 #include "refusal.hpp"
 
 using Catch::Matchers::ContainsSubstring;
@@ -31,9 +32,9 @@ TEST_CASE("Carriers alone give a device on loopback with discovery off", "[host]
     CHECK(options->port == 5004);
     CHECK_FALSE(options->discovery);
     CHECK_FALSE(options->verbose);
-    REQUIRE(options->carriers.size() == 2);
-    CHECK(options->carriers[0].hertz() == 546'000'000);
-    CHECK(options->carriers[1].hertz() == 682'000'000);
+    REQUIRE(options->carrier_plan->carriers().size() == 2);
+    CHECK(options->carrier_plan->carriers()[0]->frequency().hertz() == 546'000'000);
+    CHECK(options->carrier_plan->carriers()[1]->frequency().hertz() == 682'000'000);
 }
 
 TEST_CASE("Every option is read", "[host][options]")
@@ -51,10 +52,13 @@ TEST_CASE("Every option is read", "[host][options]")
     CHECK(options->verbose);
 }
 
-TEST_CASE("A command line without a carrier is refused", "[host][options]")
+TEST_CASE("A command line without a carrier uses the European band plan", "[host][options]")
 {
-    CHECK(refusal_of(read({})) == "no carrier to scan");
-    CHECK(refusal_of(read({"--discovery"})) == "no carrier to scan");
+    const auto options = read({});
+    REQUIRE(options.has_value());
+    CHECK(options->carrier_plan->groups().size() == 36);
+    CHECK(options->carrier_plan->carriers().size() == 72);
+    CHECK(read({"--discovery"})->carrier_plan->groups().size() == 36);
 }
 
 TEST_CASE("A value that is not what its option takes is refused by name", "[host][options]")
@@ -115,7 +119,7 @@ TEST_CASE("A recording takes the place of the carriers, and the two together are
     const auto options = read({"--emulate", "mux.ts"});
     REQUIRE(options.has_value());
     CHECK(options->emulate == "mux.ts");
-    CHECK(options->carriers.size() == 1);
+    CHECK(options->carrier_plan->carriers().size() == 1);
 
     CHECK(refusal_of(read({"--emulate", "mux.ts", "--carrier", "546000000"})) == "--emulate takes the place of --carrier");
     CHECK_THAT(read({"--emulate", ""}).error(), ContainsSubstring("--emulate"));
@@ -144,8 +148,8 @@ TEST_CASE("Configuration and command line share validation and command line prec
         "# receiver\r\ncarrier=546000000\r\ncarrier=474000000\n name = Living room\nport=6100\n"
         "discovery=true\nverbose=true\nbackend=satip\ndevice=10.0.0.7\n");
     REQUIRE(options.has_value());
-    REQUIRE(options->carriers.size() == 1);
-    CHECK(options->carriers.front().hertz() == 682'000'000);
+    REQUIRE(options->carrier_plan->carriers().size() == 1);
+    CHECK(options->carrier_plan->carriers().front()->frequency().hertz() == 682'000'000);
     CHECK(options->port == 6100);
     CHECK(options->name == "Office");
     CHECK(options->backend == "satip");
@@ -166,7 +170,7 @@ TEST_CASE("The chosen command line source replaces the configured source", "[hos
     REQUIRE(real.has_value());
     CHECK(real->emulate.empty());
     CHECK(real->backend == "tsduck");
-    CHECK(real->carriers.front().hertz() == 546'000'000);
+    CHECK(real->carrier_plan->carriers().front()->frequency().hertz() == 546'000'000);
 }
 
 TEST_CASE("Malformed configuration is refused by line even if overridden", "[host][options]")
@@ -210,7 +214,7 @@ TEST_CASE("A child cannot expose its ports or turn on discovery", "[host][option
     CHECK(options->port == 0);
     CHECK(options->api_port == 0);
     CHECK_FALSE(options->discovery);
-    CHECK(options->carriers.empty());
+    CHECK(options->carrier_plan->groups().size() == 36);
     for (const std::string_view malformed : {"0", "-1", "4294967296", "1a", ""}) {
         CHECK_THAT(read({"--child", malformed}).error(), ContainsSubstring("--child"));
     }
@@ -225,4 +229,29 @@ TEST_CASE("The lock and scan-release wait has an explicit finite bound", "[host]
     for (const std::string_view malformed : {"0", "60001", "-1", "100x", "4294967296"}) {
         CHECK_THAT(read({"--carrier", "546000000", "--lock-wait-ms", malformed}).error(), ContainsSubstring("--lock-wait-ms"));
     }
+}
+
+TEST_CASE("The IPv4-only bind contract names IPv6 refusals", "[host][options]")
+{
+    CHECK(read({"--carrier", "546000000", "--listen", "127.0.0.2"}).has_value());
+    CHECK_THAT(read({"--carrier", "546000000", "--listen", "::1"}).error(), ContainsSubstring("--listen"));
+    CHECK_THAT(read({"--carrier", "546000000", "--listen", "[::1]"}).error(), ContainsSubstring("--listen"));
+}
+
+TEST_CASE("Host carrier grammar preserves delivery parameters and rejects a malformed spec by name", "[host][options]")
+{
+    const auto options = read({"--carrier", "546000000", "--carrier", "t:546000000:8000000", "--carrier", "t2:546000000:8000000:0",
+        "--carrier", "c:400000000:6900000", "--carrier", "s:11700000000:v:27500000:2", "--carrier", "a:570000000"});
+    REQUIRE(options.has_value());
+    const auto candidates = options->carrier_plan->carriers();
+    REQUIRE(candidates.size() == 5);
+    qvn::application::MultiplexKeyReader reader;
+    CHECK(reader.read(*candidates[0]).delivery == qvn::application::MultiplexDelivery::dvb_t);
+    CHECK(reader.read(*candidates[1]).delivery == qvn::application::MultiplexDelivery::dvb_t2);
+    CHECK(reader.read(*candidates[1]).plp == qvn::domain::Plp::from(0).value());
+    CHECK(reader.read(*candidates[2]).symbol_rate == 6'900'000);
+    CHECK(reader.read(*candidates[3]).polarisation == qvn::domain::Polarisation::vertical);
+    CHECK(reader.read(*candidates[3]).delivery == qvn::application::MultiplexDelivery::dvb_s2);
+    CHECK(reader.read(*candidates[4]).delivery == qvn::application::MultiplexDelivery::atsc);
+    CHECK_THAT(read({"--carrier", "t2:546000000:8000000:256"}).error(), ContainsSubstring("--carrier"));
 }

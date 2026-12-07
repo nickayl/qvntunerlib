@@ -67,6 +67,10 @@ public:
     /// @return The unit contents.
     [[nodiscard]] std::string systemd_unit(bool user) const;
 
+    /// @brief Gets the optional environment file beside the configuration.
+    /// @return Configuration path with the suffix .env.
+    [[nodiscard]] std::filesystem::path environment_file() const;
+
 private:
     ServiceDefinition(std::filesystem::path executable, std::filesystem::path configuration);
     std::filesystem::path executable_;
@@ -82,6 +86,12 @@ public:
     /// @brief Resolves the running executable independently of argv[0] and PATH.
     /// @return Absolute executable path or a named refusal.
     [[nodiscard]] std::expected<std::filesystem::path, std::string> executable_path() const;
+
+    /// @brief Checks that an existing systemd environment file is owner-only.
+    /// @param definition The service whose optional credentials file is inspected.
+    /// @param user Whether the service belongs to the user manager.
+    /// @return Success when absent or private, otherwise a named refusal.
+    [[nodiscard]] std::expected<void, std::string> validate_environment(const ServiceDefinition& definition, bool user) const;
 
     /// @brief Installs a service without starting it.
     /// @param definition What the manager will run.

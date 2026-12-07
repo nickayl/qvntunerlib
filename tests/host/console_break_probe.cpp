@@ -24,7 +24,7 @@ private:
     HANDLE value_;
 };
 
-BOOL WINAPI ignore_break(DWORD event) { return event == CTRL_BREAK_EVENT; }
+BOOL WINAPI ignore_break(DWORD event) { return event == CTRL_BREAK_EVENT || event == CTRL_C_EVENT; }
 
 int fail(std::string_view what, HANDLE child = nullptr)
 {
@@ -40,7 +40,8 @@ int fail(std::string_view what, HANDLE child = nullptr)
 
 int main(int argc, char** argv)
 {
-    if (argc != 4) { return fail("expected executable, recording, and working directory"); }
+    if (argc != 4 && argc != 5) { return fail("expected executable, recording, working directory and optional ctrl-c"); }
+    const DWORD signal = argc == 5 && std::string_view(argv[4]) == "ctrl-c" ? CTRL_C_EVENT : CTRL_BREAK_EVENT;
     const std::filesystem::path executable(argv[1]), recording(argv[2]), work(argv[3]);
     const auto output = work / "break.ready";
     const auto errors = work / "break.log";
@@ -80,14 +81,14 @@ int main(int argc, char** argv)
     // Only the fixture child and this helper share this console.
     FreeConsole();
     if (!AttachConsole(info.dwProcessId) || !SetConsoleCtrlHandler(ignore_break, TRUE)
-        || !GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)) {
-        return fail("cannot deliver CTRL_BREAK on the private console", child.get());
+        || !GenerateConsoleCtrlEvent(signal, 0)) {
+        return fail("cannot deliver control event on the private console", child.get());
     }
     const DWORD stopped = WaitForSingleObject(child.get(), 5000);
     FreeConsole();
     DWORD code{};
     if (stopped != WAIT_OBJECT_0 || !GetExitCodeProcess(child.get(), &code) || code != 0) {
-        return fail("CTRL_BREAK did not produce a clean exit within five seconds", child.get());
+        return fail("Control event did not produce a clean exit within five seconds", child.get());
     }
     std::ifstream notice(output);
     std::string first, extra;

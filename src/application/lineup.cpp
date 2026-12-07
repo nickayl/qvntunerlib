@@ -1,6 +1,7 @@
 #include "application/lineup.hpp"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 namespace qvn::application {
@@ -18,16 +19,14 @@ void Lineup::replace_restored(std::vector<Channel> channels)
 void Lineup::replace_with_origin(std::vector<Channel> channels, LineupOrigin origin)
 {
     std::vector<Channel> kept;
+    std::set<std::uint32_t> numbers;
     for (Channel& channel : channels) {
-        const bool numbered_already = std::ranges::any_of(kept, [&channel](const Channel& each) {
-            return each.numbered.number == channel.numbered.number;
-        });
-        if (channel.carrier && !numbered_already) {
+        if (channel.carrier && numbers.insert(channel.numbered.number).second) {
             kept.push_back(std::move(channel));
         }
     }
     const std::scoped_lock lock(mutex_);
-    if (kept.empty() && origin == LineupOrigin::scanned && origin_ == LineupOrigin::restored) {
+    if (kept.empty() || (origin == LineupOrigin::restored && origin_ != LineupOrigin::empty)) {
         return;
     }
     channels_ = std::move(kept);

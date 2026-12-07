@@ -165,6 +165,9 @@ std::expected<void, std::string> PlatformService::install([[maybe_unused]] const
     if (!path) {
         return std::unexpected(path.error());
     }
+    if (const auto privacy = validate_environment(definition, user); !privacy) {
+        return privacy;
+    }
     std::error_code error;
     if (user) {
         std::filesystem::create_directories(path->parent_path(), error);
@@ -203,6 +206,24 @@ std::expected<void, std::string> PlatformService::install([[maybe_unused]] const
     return {};
 #else
     return std::unexpected("service installation is unsupported on macOS; use console or child mode");
+#endif
+}
+
+std::expected<void, std::string> PlatformService::validate_environment([[maybe_unused]] const ServiceDefinition& definition, [[maybe_unused]] bool user) const
+{
+#if defined(__linux__)
+    struct stat info{};
+    if (lstat(definition.environment_file().c_str(), &info) != 0) {
+        if (errno == ENOENT) { return {}; }
+        return std::unexpected("systemd EnvironmentFile could not be inspected");
+    }
+    const uid_t owner = user ? geteuid() : 0;
+    if (!S_ISREG(info.st_mode) || info.st_uid != owner || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+        return std::unexpected("systemd EnvironmentFile must be an owner-only regular file (no group or world permissions)");
+    }
+    return {};
+#else
+    return std::unexpected("systemd EnvironmentFile is unsupported on macOS");
 #endif
 }
 

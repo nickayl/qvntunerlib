@@ -1,9 +1,22 @@
 #include "host/host_lifecycles.hpp"
 
 #include <utility>
+#include <csignal>
 #include <unistd.h>
 
 namespace qvn::host {
+
+namespace {
+std::atomic_bool* process_stop = nullptr;
+extern "C" void signal_stop(int) { process_stop->store(true, std::memory_order_relaxed); }
+} // namespace
+
+void install_stop_handlers(std::atomic_bool& stop)
+{
+    process_stop = &stop;
+    std::signal(SIGINT, signal_stop);
+    std::signal(SIGTERM, signal_stop);
+}
 
 class ChildLifecycle::ParentWatch final {
 public:

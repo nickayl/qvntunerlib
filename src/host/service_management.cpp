@@ -127,14 +127,19 @@ std::wstring ServiceDefinition::windows_command() const
 
 std::string ServiceDefinition::systemd_unit(bool user) const
 {
-    auto environment = configuration_;
-    environment += ".env";
     return "# qvntuner managed service\n[Unit]\nDescription=Quven tuner\nAfter=network.target\n\n[Service]\n"
         "Type=notify\nNotifyAccess=main\nExecStart=:" + quote_systemd(executable_) + " --service --config " + quote_systemd(configuration_)
-        + "\nEnvironmentFile=-" + systemd_environment_path(environment) + "\nTimeoutStopSec=5\nRestart=on-failure\nNoNewPrivileges=true\n"
+        + "\nEnvironmentFile=-" + systemd_environment_path(environment_file()) + "\nTimeoutStopSec=5\nRestart=on-failure\nNoNewPrivileges=true\n"
         + (user ? "" : "DynamicUser=yes\nSupplementaryGroups=video\nStateDirectory=qvntuner\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nDevicePolicy=closed\nDeviceAllow=char-DVB rw\nRestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK\n")
         + "\n[Install]\nWantedBy="
         + (user ? "default.target\n" : "multi-user.target\n");
+}
+
+std::filesystem::path ServiceDefinition::environment_file() const
+{
+    auto environment = configuration_;
+    environment += ".env";
+    return environment;
 }
 
 } // namespace qvn::host

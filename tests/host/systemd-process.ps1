@@ -11,6 +11,7 @@ New-Item -ItemType Directory -Path $Work | Out-Null
 $recording = Join-Path $Work 'fixture.ts'
 & $Tsp --bitrate 1000000 -I null 2000 -P inject $Table --pid 0x0011 --inter-packet 50 --stuffing -O file $recording
 if ($LASTEXITCODE -ne 0) { throw 'Cannot generate SDT fixture' }
+$data = Join-Path $Work 'data'
 $gate = Join-Path $Work 'gate.ts'
 & mkfifo $gate
 if ($LASTEXITCODE -ne 0) { throw 'Cannot create FIFO fixture' }
@@ -41,7 +42,7 @@ $info.UseShellExecute = $false
 $info.RedirectStandardOutput = $true
 $info.RedirectStandardError = $true
 $info.Environment['NOTIFY_SOCKET'] = $socketPath
-foreach ($arg in @('--service', '--emulate', $gate, '--port', "$devicePort", '--api-port', "$apiPort", '--guide-seconds', '0')) { $info.ArgumentList.Add($arg) }
+foreach ($arg in @('--service', '--emulate', $gate, '--port', "$devicePort", '--api-port', "$apiPort", '--guide-seconds', '0', '--data', $data)) { $info.ArgumentList.Add($arg) }
 $process = [Diagnostics.Process]::Start($info)
 $stdoutTask = $process.StandardOutput.ReadToEndAsync()
 $stderrTask = $process.StandardError.ReadToEndAsync()
@@ -86,4 +87,66 @@ try {
     if (-not $process.HasExited) { $process.Kill(); $process.WaitForExit(1000) | Out-Null }
     $socket.Dispose()
     $stderrTask.GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $Work 'service.log')
+}
+
+$persisted = Join-Path $data 'lineup.json'
+if (-not (Test-Path -LiteralPath $persisted)) { throw 'Completed scan did not persist a snapshot' }
+$oldBytes = [IO.File]::ReadAllBytes($persisted)
+$childInfo = [Diagnostics.ProcessStartInfo]::new($Executable)
+$childInfo.UseShellExecute = $false
+$childInfo.RedirectStandardOutput = $true
+$childInfo.RedirectStandardError = $true
+$childInfo.Environment['QVNTUNER_TOKEN'] = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+foreach ($arg in @('--child', "$PID", '--backend', 'recording', '--device', $gate, '--data', $data)) { $childInfo.ArgumentList.Add($arg) }
+$child = [Diagnostics.Process]::Start($childInfo)
+$childErrors = $child.StandardError.ReadToEndAsync()
+try {
+    $readyTask = $child.StandardOutput.ReadLineAsync()
+    if (-not $readyTask.Wait(5000)) { throw 'Restored child did not become ready' }
+    $ready = $readyTask.GetAwaiter().GetResult() | ConvertFrom-Json
+    $health = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/health" -TimeoutSec 3
+    if ($health.lineup -ne 'restored') { throw "Child did not restore lineup: $($health.lineup)" }
+    $restored = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/lineup" -TimeoutSec 3
+    if (@($restored).Count -eq 0) { throw 'Restored lineup is empty' }
+    if ([FixtureFifo]::kill($child.Id, 15) -ne 0 -or -not $child.WaitForExit(5000) -or $child.ExitCode -ne 0) { throw 'Restored child did not stop' }
+    if ($child.StandardOutput.ReadToEnd().Length -ne 0) { throw 'Restored child emitted extra stdout' }
+} finally {
+    if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit(1000) | Out-Null }
+    $childErrors.GetAwaiter().GetResult() | Set-Content -LiteralPath (Join-Path $Work 'restored-child.log')
+}
+Write-Output 'Restart fixture: persistent line-up restored before readiness without scanning the recording.'
+if ((& id -u) -ne '0') {
+    $originalMode = [IO.File]::GetUnixFileMode($data)
+    [IO.File]::SetUnixFileMode($data, [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserExecute)
+    $readonlySocketPath = Join-Path '/tmp' ('qvntuner-notify-' + [Guid]::NewGuid().ToString('N'))
+    $readonlySocket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::Unix, [Net.Sockets.SocketType]::Dgram, [Net.Sockets.ProtocolType]::Unspecified)
+    $readonlySocket.Bind([Net.Sockets.UnixDomainSocketEndPoint]::new($readonlySocketPath))
+    $readonlySocket.ReceiveTimeout = 10000
+    $info.Environment['NOTIFY_SOCKET'] = $readonlySocketPath
+    $readonlyHost = [Diagnostics.Process]::Start($info)
+    $readonlyOut = $readonlyHost.StandardOutput.ReadToEndAsync()
+    $readonlyErr = $readonlyHost.StandardError.ReadToEndAsync()
+    try {
+        $read = $readonlySocket.Receive($bytes)
+        if ([Text.Encoding]::ASCII.GetString($bytes, 0, $read) -ne 'READY=1') { throw 'Read-only data host not ready' }
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        $completed = $false
+        while ([DateTime]::UtcNow -lt $deadline) {
+            $scan = Invoke-RestMethod "http://127.0.0.1:$apiPort/api/v1/scan" -TimeoutSec 3
+            if (-not $scan.running -and $scan.outcome -eq 'completed') { $completed = $true; break }
+            Start-Sleep -Milliseconds 50
+        }
+        if (-not $completed) { throw 'Read-only storage changed successful scan outcome' }
+        $health = Invoke-RestMethod "http://127.0.0.1:$apiPort/api/v1/health" -TimeoutSec 3
+        if ($health.lineup -ne 'scanned') { throw 'Read-only host did not serve scanned lineup' }
+        if ([Convert]::ToBase64String($oldBytes) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($persisted))) { throw 'Read-only snapshot changed' }
+        if ([FixtureFifo]::kill($readonlyHost.Id, 15) -ne 0 -or -not $readonlyHost.WaitForExit(5000) -or $readonlyHost.ExitCode -ne 0) { throw 'Read-only host failed shutdown' }
+        $warningText = $readonlyErr.GetAwaiter().GetResult()
+        if (@($warningText -split '\r?\n' | Where-Object { $_ -match '\[warning\].*scan\.persistence:' }).Count -ne 1) { throw 'Expected exactly one save-refusal Warning' }
+        Write-Output 'Read-only service data: scan completed, previous snapshot unchanged, one persistence Warning, orderly stop.'
+    } finally {
+        if (-not $readonlyHost.HasExited) { $readonlyHost.Kill(); $readonlyHost.WaitForExit(1000) | Out-Null }
+        $readonlySocket.Dispose()
+        [IO.File]::SetUnixFileMode($data, $originalMode)
+    }
 }

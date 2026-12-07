@@ -1,7 +1,7 @@
 add_library(qvn_host_options STATIC host_options.cpp)
 add_library(qvn::host_options ALIAS qvn_host_options)
 target_include_directories(qvn_host_options PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(qvn_host_options PUBLIC qvn::domain)
+target_link_libraries(qvn_host_options PUBLIC qvn::application)
 qvn_target_warnings(qvn_host_options)
 
 # The catalogue links whichever adapters this build holds and names each by a definition.
@@ -30,8 +30,21 @@ target_include_directories(qvn_host_lifecycle PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(qvn_host_lifecycle PUBLIC qvn::application)
 qvn_target_warnings(qvn_host_lifecycle)
 
+add_library(qvn_host_persistence STATIC file_lineup_persistence.cpp logger_telemetry.cpp)
+if(WIN32)
+    target_sources(qvn_host_persistence PRIVATE atomic_snapshot_file_windows.cpp)
+else()
+    target_sources(qvn_host_persistence PRIVATE atomic_snapshot_file_posix.cpp)
+endif()
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+add_library(qvn::host_persistence ALIAS qvn_host_persistence)
+target_include_directories(qvn_host_persistence PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(qvn_host_persistence PUBLIC qvn::application spdlog::spdlog PRIVATE nlohmann_json::nlohmann_json)
+qvn_target_warnings(qvn_host_persistence)
+
 add_executable(qvntuner main.cpp)
-target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::delivery)
+target_link_libraries(qvntuner PRIVATE qvn::host_options qvn::host_backends qvn::host_lifecycle qvn::host_persistence qvn::delivery)
 if(MSVC)
     # getenv is only read before any thread is started.
     target_compile_definitions(qvntuner PRIVATE _CRT_SECURE_NO_WARNINGS)

@@ -1,6 +1,7 @@
 #include "host/host_lifecycles.hpp"
 
 #include <utility>
+#include <csignal>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -9,6 +10,29 @@
 #include <tlhelp32.h>
 
 namespace qvn::host {
+
+namespace {
+std::atomic_bool* process_stop = nullptr;
+extern "C" void signal_stop(int) { process_stop->store(true, std::memory_order_relaxed); }
+BOOL WINAPI console_stop(DWORD event)
+{
+    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) {
+        process_stop->store(true, std::memory_order_relaxed);
+        return TRUE;
+    }
+    return FALSE;
+}
+} // namespace
+
+void install_stop_handlers(std::atomic_bool& stop)
+{
+    process_stop = &stop;
+    std::signal(SIGINT, signal_stop);
+    std::signal(SIGTERM, signal_stop);
+    // New Windows process groups can inherit ignored CTRL_C.
+    SetConsoleCtrlHandler(nullptr, FALSE);
+    SetConsoleCtrlHandler(console_stop, TRUE);
+}
 
 class ChildLifecycle::ParentWatch final {
 public:

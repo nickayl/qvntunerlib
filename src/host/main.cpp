@@ -10,6 +10,7 @@
 #include <format>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -19,6 +20,7 @@
 #include <spdlog/spdlog.h>
 
 #include "application/lineup_guide.hpp"
+#include "application/lineup_persistence.hpp"
 #include "application/scan_job.hpp"
 #include "delivery/native_api_frontend.hpp"
 #include "application/lineup_assembler.hpp"
@@ -27,7 +29,9 @@
 #include "delivery/hdhomerun_frontend.hpp"
 #include "delivery/system_recording_lease_ids.hpp"
 #include "host/backend_catalogue.hpp"
+#include "host/file_lineup_persistence.hpp"
 #include "host/host_lifecycles.hpp"
+#include "host/logger_telemetry.hpp"
 #include "host/host_options.hpp"
 #include "host/service_management.hpp"
 #include "host/stop_deadline.hpp"
@@ -37,7 +41,6 @@ namespace {
 using namespace qvn;
 
 constexpr std::chrono::seconds busy_wait{4};
-constexpr std::uint32_t terrestrial_bandwidth_hertz = 8'000'000;
 constexpr std::size_t viewer_backlog_bytes = 8 * 1024 * 1024;
 constexpr std::size_t most_guide_events = 200000;
 constexpr std::size_t shortest_token = 16;
@@ -45,26 +48,23 @@ constexpr std::size_t shortest_token = 16;
 static_assert(std::atomic_bool::is_always_lock_free);
 std::atomic_bool stop_asked = false;
 
-extern "C" void ask_to_stop(int)
-{
-    stop_asked.store(true, std::memory_order_relaxed);
-}
 
 using Carriers = std::vector<std::shared_ptr<const domain::Multiplex>>;
 
+struct InitialScanResult {
+    std::vector<application::Channel> channels;
+    bool interrupted;
+};
+
 // Scans once with a tuner of its own, which is closed before any channel is opened.
-std::vector<application::Channel> scan(const application::TunerBackend& backend, const Carriers& carriers, spdlog::logger& log,
+InitialScanResult scan(const application::TunerBackend& backend, std::vector<application::CarrierAlternatives> groups, spdlog::logger& log,
     const application::HostLifecycle& lifecycle)
 {
-    std::vector<const domain::Multiplex*> asked;
-    for (const auto& carrier : carriers) {
-        asked.push_back(carrier.get());
-    }
-
     const std::unique_ptr<application::Tuner> tuner = backend.tuner(0);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase use_case(numbering, [] { std::this_thread::sleep_for(busy_wait); });
-    const application::ScanReport report = use_case.scan(*tuner, asked, [&log](const application::ScanProgress& step) {
+    application::ScanCheckpoint checkpoint;
+    const application::ScanReport report = use_case.scan_groups(*tuner, groups, checkpoint, [&log](const application::ScanProgress& step) {
         log.info("Scanned {} of {} carriers, {} services so far.", step.asked, step.total, step.services);
     }, [&lifecycle] { return lifecycle.stop_requested(); });
     for (const application::SkippedCarrier& skipped : report.skipped) {
@@ -73,24 +73,27 @@ std::vector<application::Channel> scan(const application::TunerBackend& backend,
     if (report.interrupted) {
         log.error("The tuner left during the scan.");
     }
-    return application::LineupAssembler().assemble(report, carriers);
+    return {application::LineupAssembler().assemble(report, checkpoint.locked_carriers), report.interrupted};
 }
 
 // Listens to each carrier a channel came from, so the first guide asked is not empty.
-void listen_for_guide(const host::HostOptions& options, const application::Lineup& lineup, const Carriers& carriers,
+void listen_for_guide(const host::HostOptions& options, const application::Lineup& lineup,
     application::ReceptionFactory& reception, const application::GuideStore& events, spdlog::logger& log,
     const application::HostLifecycle& lifecycle)
 {
     if (options.guide_listen == std::chrono::seconds::zero()) {
         return;
     }
-    const auto services = lineup.services();
+    Carriers carriers;
+    std::set<application::MultiplexKey> seen;
+    for (const auto& service : lineup.services()) {
+        const auto channel = lineup.channel(service.number);
+        if (channel && seen.insert(application::MultiplexKeyReader().read(*channel->carrier)).second) {
+            carriers.push_back(channel->carrier);
+        }
+    }
     for (const auto& carrier : carriers) {
-        const bool carries = std::ranges::any_of(services, [&](const application::NumberedService& listed) {
-            const auto channel = lineup.channel(listed.number);
-            return channel && channel->carrier == carrier;
-        });
-        if (!carries || lifecycle.stop_requested()) {
+        if (lifecycle.stop_requested()) {
             continue;
         }
 
@@ -126,35 +129,34 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const auto* options = &settings;
     const bool child = options->parent != 0;
     std::vector<spdlog::sink_ptr> sinks{std::make_shared<spdlog::sinks::stderr_sink_mt>()};
+    bool data_log_failed = false;
     if (!options->data.empty()) {
         std::error_code error;
         std::filesystem::create_directories(options->data, error);
         if (error) {
-            std::cerr << "--data cannot create log directory: " << error.message() << '\n';
-            return 2;
-        }
-        try {
-            const auto path = std::filesystem::path(options->data) / "qvntuner.log";
-            sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(path.string(), 5 * 1024 * 1024, 3));
-        } catch (const spdlog::spdlog_ex&) {
-            std::cerr << "--data cannot open log file\n";
-            return 2;
+            data_log_failed = true;
+        } else {
+            try {
+                const auto path = std::filesystem::path(options->data) / "qvntuner.log";
+                sinks.push_back(std::make_shared<spdlog::sinks::rotating_file_sink_mt>(path.string(), 5 * 1024 * 1024, 3));
+            } catch (const spdlog::spdlog_ex&) {
+                data_log_failed = true;
+            }
         }
     }
     const auto log = std::make_shared<spdlog::logger>("qvntuner", sinks.begin(), sinks.end());
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
     spdlog::set_default_logger(log);
+    if (data_log_failed) {
+        log->warn("Data log unavailable; continuing on stderr.");
+    }
     const std::string token = token_from_environment(*log);
     if (child && token.empty()) {
         log->error("Child mode requires QVNTUNER_TOKEN.");
         return 2;
     }
 
-    Carriers carriers;
-    for (const domain::Frequency frequency : options->carriers) {
-        carriers.push_back(std::make_shared<domain::TerrestrialMultiplex>(frequency, terrestrial_bandwidth_hertz, std::nullopt));
-    }
     host::BackendCatalogue catalogue;
     const auto composed = host::BuiltInBackends().add_to(catalogue);
     if (!composed) {
@@ -171,15 +173,33 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     }
     const application::TunerBackend& backend = **made;
 
+    std::unique_ptr<application::LineupPersistence> persistence;
+    if (options->data.empty()) {
+        persistence = std::make_unique<application::DisabledLineupPersistence>();
+    } else {
+        persistence = std::make_unique<host::FileLineupPersistence>(options->data, log);
+    }
     application::Lineup lineup;
-    if (!service && (!child || !options->emulate.empty())) {
-        lineup.replace(scan(backend, carriers, *log, lifecycle));
+    lineup.replace_restored(persistence->load());
+    host::LoggerTelemetry telemetry(log);
+    if (!service && !child) {
+        auto result = scan(backend, options->carrier_plan->groups(), *log, lifecycle);
+        if (!lifecycle.stop_requested() && !result.channels.empty()) {
+            if (!result.interrupted) {
+                if (const auto stored = persistence->save(result.channels); !stored) {
+                    telemetry.report(application::TelemetryLevel::warning, "scan.persistence", stored.error());
+                }
+                lineup.replace(std::move(result.channels));
+            } else if (lineup.origin() == application::LineupOrigin::empty) {
+                lineup.replace(std::move(result.channels));
+            }
+        }
     }
     if (lifecycle.stop_requested()) {
         return 0;
     }
     const std::size_t channels = lineup.services().size();
-    if (channels == 0 && !service && (!child || !options->emulate.empty())) {
+    if (channels == 0 && !service && !child) {
         log->error("The scan found no channel: nothing to serve.");
         return 1;
     }
@@ -192,7 +212,7 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const std::unique_ptr<application::DeviceInventory> inventory = backend.inventory();
     application::ReceptionFactory& reception = *receptions;
     if (!child && !service) {
-        listen_for_guide(*options, lineup, carriers, reception, events, *log, lifecycle);
+        listen_for_guide(*options, lineup, reception, events, *log, lifecycle);
     }
     if (lifecycle.stop_requested()) {
         return 0;
@@ -200,7 +220,7 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     const application::LineupGuide guide(lineup, events);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase rescan(numbering, [] { std::this_thread::sleep_for(busy_wait); });
-    application::ScanJob scans(rescan, sharing, lineup, carriers, [&backend](std::size_t tuner) { return backend.tuner(tuner); });
+    application::ScanJob scans(rescan, sharing, lineup, *persistence, telemetry, options->carrier_plan->groups(), [&backend](std::size_t tuner) { return backend.tuner(tuner); });
     delivery::SystemRecordingLeaseIds ids;
     application::TunedChannelStreams streams(lineup, sharing, reception, ids, viewer_backlog_bytes);
     delivery::NativeApiFrontend api(guide, lineup, scans, streams, token, signal, *inventory, log);
@@ -294,11 +314,7 @@ int main(int argc, char* argv[])
         std::cerr << options.error() << '\n' << host::HostOptionsReader::usage;
         return 2;
     }
-    std::signal(SIGINT, ask_to_stop);
-    std::signal(SIGTERM, ask_to_stop);
-#ifdef SIGBREAK
-    std::signal(SIGBREAK, ask_to_stop);
-#endif
+    host::install_stop_handlers(stop_asked);
     if (command->action == host::ServiceAction::run) {
         if (options->parent != 0) {
             std::cerr << "--service and --child are mutually exclusive\n";

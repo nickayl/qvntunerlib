@@ -11,6 +11,10 @@
 
 namespace qvn::host {
 
+/// @brief Installs the runner stop handlers for this process.
+/// @param stop Lock-free flag with process lifetime.
+void install_stop_handlers(std::atomic_bool& stop);
+
 /// @brief Runs the host until a console stop signal arrives.
 class ConsoleLifecycle final : public application::HostLifecycle {
 public:

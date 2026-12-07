@@ -1,4 +1,6 @@
 #include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -84,3 +86,60 @@ TEST_CASE("A service cannot run outside its manager", "[host][services]")
     CHECK_THAT(outcome.error(), ContainsSubstring("unsupported on macOS"));
 #endif
 }
+
+TEST_CASE("Service argument quoting handles literal quotes, backslashes and manager metacharacters", "[host][services]")
+{
+    const auto root = std::filesystem::current_path().root_path();
+    const auto config = root / "data $state%" / "settings.ini";
+    const auto executable = root / "Quven \"quoted\"";
+    const auto defined = ServiceDefinition::make(executable, config);
+    REQUIRE(defined.has_value());
+    const auto prefix = root.generic_string();
+    CHECK_THAT(defined->systemd_unit(true), ContainsSubstring("ExecStart=:\"" + prefix +
+        "Quven \\\"quoted\\\"\" --service --config \"" + prefix + "data $state%%/settings.ini\"\n"));
+    CHECK_THAT(defined->systemd_unit(true), ContainsSubstring("EnvironmentFile=-" + prefix + "data $state%%/settings.ini.env\n"));
+    const auto native_prefix = root.wstring();
+    const auto separator = std::wstring(1, std::filesystem::path::preferred_separator);
+    CHECK(defined->windows_command() == L"\"" + native_prefix + L"Quven \\\"quoted\\\"\" --service --config \""
+        + native_prefix + L"data $state%" + separator + L"settings.ini\"");
+
+    const auto trailing = ServiceDefinition::make(root / "tail\\", config);
+    REQUIRE(trailing.has_value());
+    CHECK(trailing->windows_command() == L"\"" + native_prefix + L"tail\\\\\" --service --config \""
+        + native_prefix + L"data $state%" + separator + L"settings.ini\"");
+#ifdef _WIN32
+    const auto accented = ServiceDefinition::make(root / L"caff\u00e8", config);
+    REQUIRE(accented.has_value());
+    CHECK(accented->windows_command().starts_with(L"\"" + native_prefix + L"caff\u00e8\" --service"));
+#endif
+    const auto utf8 = ServiceDefinition::make(root / std::filesystem::path(u8"caff\u00e8"), config);
+    REQUIRE(utf8.has_value());
+    CHECK_THAT(utf8->systemd_unit(true), ContainsSubstring("ExecStart=:\"" + prefix + "caff\xC3\xA8\" --service"));
+    CHECK_FALSE(ServiceDefinition::make(executable, root / "line\nfeed.ini").has_value());
+    CHECK_FALSE(ServiceDefinition::make(executable, "relative.ini").has_value());
+}
+
+#if defined(__linux__)
+TEST_CASE("A systemd environment file must be private without changing its mode", "[host][services]")
+{
+    namespace fs = std::filesystem;
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto folder = fs::temp_directory_path() / ("qvn-env-" + std::to_string(nonce));
+    REQUIRE(fs::create_directory(folder));
+    const auto definition = ServiceDefinition::make("/usr/bin/qvntuner", folder / "config.ini");
+    REQUIRE(definition.has_value());
+    const qvn::host::PlatformService manager;
+    CHECK(manager.validate_environment(*definition, true).has_value());
+    const auto file = definition->environment_file();
+    std::ofstream(file) << "FIXTURE_TOKEN=not-a-real-secret\n";
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read);
+    CHECK_THAT(manager.validate_environment(*definition, true).error(), ContainsSubstring("owner-only"));
+    CHECK((fs::status(file).permissions() & fs::perms::group_read) != fs::perms::none);
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::others_read);
+    CHECK_THAT(manager.validate_environment(*definition, true).error(), ContainsSubstring("owner-only"));
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+    CHECK(manager.validate_environment(*definition, true).has_value());
+    fs::remove(file);
+    fs::remove(folder);
+}
+#endif

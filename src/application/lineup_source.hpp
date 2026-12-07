@@ -6,7 +6,7 @@
 
 namespace qvn::application {
 
-/// @brief Describes how the current nonempty line-up became available.
+/// @brief Describes whether and how the current line-up became available.
 enum class LineupOrigin {
     /// @brief No channels are available.
     empty,

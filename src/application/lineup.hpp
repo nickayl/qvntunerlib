@@ -22,11 +22,11 @@ struct Channel {
 /// @brief Holds the channels the last scan found; safe to read while another thread replaces them.
 class Lineup final : public LineupSource {
 public:
-    /// @brief Replaces every channel from a successful scan; an empty scan preserves a restored snapshot.
+    /// @brief Replaces every channel from a successful nonempty scan; an empty scan preserves the current snapshot.
     /// @param channels The channels; one without a carrier is left out, and of two with one number the first stays.
     void replace(std::vector<Channel> channels);
 
-    /// @brief Replaces the line-up with channels restored from persistent storage.
+    /// @brief Restores channels into an empty line-up; an available line-up remains unchanged.
     /// @param channels The saved channels and carrier mappings.
     void replace_restored(std::vector<Channel> channels);
 

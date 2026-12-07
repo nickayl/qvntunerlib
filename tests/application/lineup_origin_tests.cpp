@@ -1,4 +1,6 @@
+#include <atomic>
 #include <memory>
+#include <thread>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -28,7 +30,11 @@ TEST_CASE("An empty unsuccessful scan cannot erase a restored line-up", "[applic
     CHECK_FALSE(lineup.channel(1).has_value());
     REQUIRE(lineup.channel(2).has_value());
     lineup.replace({});
-    CHECK(lineup.origin() == application::LineupOrigin::empty);
+    CHECK(lineup.origin() == application::LineupOrigin::scanned);
+    CHECK(lineup.channel(2).has_value());
+    lineup.replace_restored({channel(4)});
+    CHECK(lineup.origin() == application::LineupOrigin::scanned);
+    CHECK_FALSE(lineup.channel(4).has_value());
 }
 
 TEST_CASE("A restored line-up retains its original duplicate filtering and refuses invalid carriers", "[application][lineup]")
@@ -42,6 +48,35 @@ TEST_CASE("A restored line-up retains its original duplicate filtering and refus
     REQUIRE(services.size() == 1);
     CHECK(services.front().number == 1);
     lineup.replace_restored({invalid});
-    CHECK(lineup.origin() == application::LineupOrigin::empty);
-    CHECK(lineup.services().empty());
+    CHECK(lineup.origin() == application::LineupOrigin::restored);
+    CHECK(lineup.services().size() == 1);
+    application::Lineup empty;
+    empty.replace_restored({invalid});
+    CHECK(empty.origin() == application::LineupOrigin::empty);
+    CHECK(empty.services().empty());
+}
+
+TEST_CASE("Concurrent readers see legal origin states while scans replace the lineup", "[application][lineup]")
+{
+    application::Lineup lineup;
+    lineup.replace_restored({channel(1)});
+    std::atomic_bool valid = true;
+    {
+        const std::jthread reader([&](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                const auto origin = lineup.origin();
+                if (origin != application::LineupOrigin::restored && origin != application::LineupOrigin::scanned) {
+                    valid.store(false);
+                }
+                if (lineup.services().empty()) { valid.store(false); }
+            }
+        });
+        for (std::uint32_t i = 2; i < 1000; ++i) {
+            lineup.replace({channel(i)});
+            lineup.replace({});
+        }
+    }
+    CHECK(valid.load());
+    CHECK(lineup.origin() == application::LineupOrigin::scanned);
+    CHECK(lineup.channel(999).has_value());
 }

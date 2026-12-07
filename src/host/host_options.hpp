@@ -3,12 +3,13 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-#include "domain/frequency.hpp"
+#include "application/carrier_plan.hpp"
 
 namespace qvn::host {
 
@@ -42,8 +43,8 @@ struct HostOptions {
     std::string name = "Quven tuner";
     /// @brief Whether detail is logged.
     bool verbose = false;
-    /// @brief The carriers to scan, each once, in the order given.
-    std::vector<domain::Frequency> carriers;
+    /// @brief The effective carrier plan, explicit, European default or a recording.
+    std::shared_ptr<const application::CarrierPlan> carrier_plan;
 };
 
 /// @brief Reads the command line of the host.
@@ -51,7 +52,7 @@ class HostOptionsReader final {
 public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
-        "usage: qvntuner [--child <parent-pid>] [--data <folder>] [--carrier <hertz>... | --emulate <file.ts>] [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
+        "usage: qvntuner [--child <parent-pid>] [--data <folder>] [--carrier <spec>... | --emulate <file.ts>] [--backend <name>] [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
         "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--lock-wait-ms <1-60000>] [--device-id <8 hex digits>] [--name <text>]\n"
         "                [--discovery | --no-discovery] [--verbose | --no-verbose] [--config <file>]\n"
         "       qvntuner --service --config <file>\n"
@@ -60,7 +61,7 @@ public:
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.
-    /// @return Effective options or a named refusal. Standalone mode requires a carrier or recording and distinct nonzero ports.
+    /// @return Effective options or a named refusal. Standalone mode requires distinct nonzero ports.
     [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
 
     /// @brief Reads arguments and the optional file named by --config.

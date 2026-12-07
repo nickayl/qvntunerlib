@@ -34,7 +34,7 @@ function Wait-Child($Child, [int] $Expected) {
     }
 }
 if ($RunParent) {
-    $env:QVNTUNER_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    if (-not $env:QVNTUNER_TOKEN) { throw 'Fixture parent was not given a token' }
     # Direct file redirection keeps logs available after this parent ends.
     $window = @{}
     if ($IsWindows) { $window.WindowStyle = 'Hidden' }
@@ -62,6 +62,8 @@ try {
 } finally { $env:QVNTUNER_TOKEN = $oldToken }
 $parentInfo = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME $(if ($IsWindows) {'pwsh.exe'} else {'pwsh'})))
 $parentInfo.UseShellExecute = $false
+$fixtureToken = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$parentInfo.Environment['QVNTUNER_TOKEN'] = $fixtureToken
 foreach ($arg in @('-NoProfile', '-File', $PSCommandPath, '-Executable', $Executable, '-Tsp', $Tsp, '-Table', $Table, '-Work', $Work, '-RunParent')) { $parentInfo.ArgumentList.Add($arg) }
 $parent = [Diagnostics.Process]::Start($parentInfo)
 $child = $null
@@ -81,7 +83,18 @@ try {
     }
     if (-not $ready.ready -or $ready.api -ne 1 -or $ready.apiPort -le 0 -or $ready.devicePort -le 0 -or $ready.apiPort -eq $ready.devicePort) { throw 'Invalid ready notice' }
     $health = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/health" -TimeoutSec 3
-    if ($health.api -ne 1 -or $health.status -ne 'ok') { throw 'Native frontend not ready' }
+    if ($health.api -ne 1 -or $health.status -ne 'ok' -or $health.lineup -ne 'empty') { throw 'Native frontend not ready before scan' }
+    $before = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/scan" -TimeoutSec 3
+    if ($before.running -or $before.outcome -ne 'none') { throw 'Child started an unsolicited scan' }
+    $null = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/scan" -Method Post -Headers @{ Authorization = "Bearer $fixtureToken" } -TimeoutSec 3
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    $completed = $false
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $scan = Invoke-RestMethod "http://127.0.0.1:$($ready.apiPort)/api/v1/scan" -TimeoutSec 3
+        if (-not $scan.running -and $scan.outcome -eq 'completed') { $completed = $true; break }
+        Start-Sleep -Milliseconds 50
+    }
+    if (-not $completed) { throw 'Explicit child scan did not complete' }
     $lineup = @(Invoke-RestMethod "http://127.0.0.1:$($ready.devicePort)/lineup.json" -TimeoutSec 3)
     if ($lineup.Count -eq 0) { throw 'Recording lineage not served' }
     Set-Content -LiteralPath (Join-Path $Work 'parent-stop') 'stop'
@@ -90,7 +103,7 @@ try {
     if ($IsWindows -and $child.ExitCode -ne 3) { throw "Orphan child exited $($child.ExitCode)" }
     if (@(Get-Content -LiteralPath (Join-Path $Work 'ready.jsonl')).Count -ne 1) { throw 'Unexpected stdout lines' }
     if (-not (Test-Path -LiteralPath (Join-Path $Work 'logs/qvntuner.log'))) { throw 'Data log missing' }
-    Write-Output 'Child mode: token refusal, wrong parent refusal, ready notice, both HTTP frontends, rotating log path, parent loss within five seconds passed.'
+    Write-Output 'Child mode: token refusal, wrong parent refusal, empty ready before explicit POST scan, both HTTP frontends, rotating log path, parent loss within five seconds passed.'
 } finally {
     if (-not $parent.HasExited) { $parent.Kill() }
     if ($child -and -not $child.HasExited) { $child.Kill() }
@@ -100,6 +113,9 @@ if ($ConsoleBreakProbe) {
     & $ConsoleBreakProbe $Executable (Join-Path $Work 'fixture.ts') $Work
     if ($LASTEXITCODE -ne 0) { throw 'CTRL_BREAK fixture failed' }
     Write-Output 'Private-console CTRL_BREAK exits cleanly with exactly one ready line.'
+    & $ConsoleBreakProbe $Executable (Join-Path $Work 'fixture.ts') $Work 'ctrl-c'
+    if ($LASTEXITCODE -ne 0) { throw 'CTRL_C fixture failed' }
+    Write-Output 'Private-console CTRL_C exits cleanly with exactly one ready line.'
 }
 if ($WrongBridge) {
     $realExecutable = $Executable

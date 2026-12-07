@@ -75,3 +75,14 @@
 | `zip` | `3.0-15ubuntu3.1` |
 | `zstd` | `1.5.7+dfsg-3ubuntu0.1` |
 
+
+## Configure and build (ordinary user)
+
+```sh
+export VCPKG_ROOT="$HOME/qvntuner-lane1/vcpkg" CC=gcc-16 CXX=g++-16 VCPKG_MAX_CONCURRENCY=4
+cmake --preset gcc -B "$HOME/qvntuner-lane1/build" -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16 -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake --build "$HOME/qvntuner-lane1/build" --parallel 4
+ctest --test-dir "$HOME/qvntuner-lane1/build" --output-on-failure --timeout 90
+```
+
+Use a separate out-of-tree build and vcpkg install directory per worker. This distribution compiler is experimental; it is not proof of the released GCC 16 CI container.
