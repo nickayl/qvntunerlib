@@ -23,8 +23,12 @@ TEST_CASE("Windows proxy receives the file backend and reports the absent file t
     REQUIRE(devices.size() == 1);
     CHECK(devices[0].name == "Emulated tuner");
     CHECK(devices[0].detail == "recording");
-    const adapters::TsduckDecoding decoder;
-    const auto unread = decoder.services({});
+    const auto decoder = adapters::TsduckDecoding::open();
+    REQUIRE(decoder.has_value());
+    const auto another = adapters::TsduckDecoding::open();
+    REQUIRE(another.has_value());
+    CHECK_FALSE((*another)->services({}).has_value());
+    const auto unread = (*decoder)->services({});
     REQUIRE_FALSE(unread.has_value());
     CHECK(unread.error() == application::TunerError::no_signal);
 }

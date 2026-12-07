@@ -46,7 +46,6 @@ target_link_libraries(qvn_tuner_probe PRIVATE ${_native})
 qvn_target_warnings(qvn_tuner_probe)
 
 if(WIN32)
-    set(QVN_TSDUCK_BRIDGE_DIR "" CACHE PATH "Folder of an MSVC-built TSDuck C ABI DLL and its runtime")
     add_library(qvn_tsduck_bridge SHARED tsduck_c.cpp)
     target_compile_definitions(qvn_tsduck_bridge PRIVATE QVN_TD_EXPORT)
     target_link_libraries(qvn_tsduck_bridge PRIVATE ${_native})

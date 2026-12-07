@@ -6,6 +6,11 @@
 
 namespace qvn::adapters {
 
+std::expected<std::shared_ptr<TsduckDecoding>, std::string> TsduckDecoding::open()
+{
+    return std::shared_ptr<TsduckDecoding>(new TsduckDecoding());
+}
+
 std::unique_ptr<application::ServiceFilter> TsduckDecoding::filter(domain::ServiceId service) const
 {
     return std::make_unique<TsduckServiceFilter>(service);

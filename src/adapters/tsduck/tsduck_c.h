@@ -18,8 +18,16 @@
 extern "C" {
 #endif
 
-/** @brief Version one of the TSDuck C ABI. Text and arrays are borrowed during a call only; inputs are bounded to 1 MiB of text and 128 MiB of packets. */
+/** @brief Version one of the TSDuck C ABI. Text and arrays are borrowed during a call only; inputs are bounded to 1 MiB of text and 128 MiB of whole 188-byte packets.
+ * @details Calls on distinct handles may overlap. Calls on one handle must be serialized.
+ * The tuner is created, used and destroyed on one thread. Stream stop and destruction may run
+ * on a thread different from start after start returns, and join the reading thread.
+ * A callback must not call operations on its own handle. */
 enum { QVN_TD_OK = 0, QVN_TD_BUSY = 1, QVN_TD_NO_SIGNAL = 2, QVN_TD_GONE = 3, QVN_TD_FAILED = 4 };
+/** @brief Source kinds. */
+enum { QVN_TD_SOURCE_DEVICE = 0, QVN_TD_SOURCE_RECORDING = 1 };
+/** @brief Satellite polarisation. */
+enum { QVN_TD_HORIZONTAL = 0, QVN_TD_VERTICAL = 1, QVN_TD_LEFT = 2, QVN_TD_RIGHT = 3 };
 /** @brief Delivery identifiers; a PLP of -1 means no selection. */
 enum { QVN_TD_TERRESTRIAL = 1, QVN_TD_CABLE = 2, QVN_TD_SATELLITE = 3, QVN_TD_ATSC = 4 };
 /** @brief Measure units; absent means that the driver supplies no value. */
@@ -53,20 +61,20 @@ typedef void (QVN_TD_CALL *qvn_td_end_cb)(void*);
 
 /** @brief Gets the ABI version. */
 QVN_TD_API uint32_t QVN_TD_CALL qvn_td_version(void);
-/** @brief Creates a tuner on the calling thread; null on failure. File selects a recording. */
-QVN_TD_API qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_ms, int32_t file);
+/** @brief Creates a tuner on the calling thread; null on failure. Source kind selects a device or recording. */
+QVN_TD_API qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_ms, int32_t source_kind);
 /** @brief Destroys a tuner on its creating thread, closing the device. */
 QVN_TD_API void QVN_TD_CALL qvn_td_tuner_destroy(qvn_td_tuner*);
 /** @brief Tunes the carrier; returns a status code. */
 QVN_TD_API int32_t QVN_TD_CALL qvn_td_tune(qvn_td_tuner*, const qvn_td_carrier*);
 /** @brief Lists the services of the tuned carrier, synchronously. */
 QVN_TD_API int32_t QVN_TD_CALL qvn_td_services(qvn_td_tuner*, void*, qvn_td_services_cb);
-/** @brief Borrows diagnostic text until the next call on the tuner. */
+/** @brief Borrows diagnostic text until the next tune or service read. */
 QVN_TD_API qvn_td_text QVN_TD_CALL qvn_td_last_failure(qvn_td_tuner*);
 /** @brief Enumerates devices synchronously. */
-QVN_TD_API int32_t QVN_TD_CALL qvn_td_inventory(int32_t file, void*, qvn_td_device_cb);
+QVN_TD_API int32_t QVN_TD_CALL qvn_td_inventory(int32_t source_kind, void*, qvn_td_device_cb);
 /** @brief Creates a stream; its callbacks run on the reading thread. */
-QVN_TD_API qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wait_ms, int32_t file,
+QVN_TD_API qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wait_ms, int32_t source_kind,
     void*, qvn_td_packets_cb, qvn_td_event_cb, qvn_td_signal_cb, qvn_td_end_cb);
 /** @brief Stops and destroys the stream; no more callbacks after return. */
 QVN_TD_API void QVN_TD_CALL qvn_td_stream_destroy(qvn_td_stream*);

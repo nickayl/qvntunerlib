@@ -27,16 +27,16 @@ public:
     {
         std::wstring executable(32768, L'\0');
         const auto size = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-        if (size == 0 || size >= executable.size()) { throw std::runtime_error("Cannot locate executable for TSDuck ABI"); }
+        if (size == 0 || size >= executable.size()) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 1"); }
         executable.resize(size);
         executable.resize(executable.find_last_of(L"\\/") + 1);
         executable += L"qvn_tsduck_bridge.dll";
         module_ = LoadLibraryExW(executable.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!module_) { throw std::runtime_error("TSDuck ABI DLL unavailable, Win32 error " + std::to_string(GetLastError())); }
+        if (!module_) { throw std::runtime_error("qvn_tsduck_bridge.dll: unavailable, expected 1; Win32 error " + std::to_string(GetLastError())); }
         try {
             version = load<decltype(version)>("qvn_td_version");
             const auto actual = version();
-            if (actual != 1) { throw std::runtime_error("TSDuck ABI version " + std::to_string(actual) + ", expected 1"); }
+            if (actual != 1) { throw std::runtime_error("qvn_tsduck_bridge.dll: found " + std::to_string(actual) + ", expected 1"); }
 #define QVN_RESOLVE(name) name = load<decltype(name)>("qvn_td_" #name)
             QVN_RESOLVE(tuner_create); QVN_RESOLVE(tuner_destroy); QVN_RESOLVE(tune); QVN_RESOLVE(services);
             QVN_RESOLVE(last_failure); QVN_RESOLVE(inventory); QVN_RESOLVE(stream_create); QVN_RESOLVE(stream_destroy);
@@ -64,7 +64,7 @@ private:
     Function load(const char* name) const
     {
         const auto address = GetProcAddress(module_, name);
-        if (!address) { throw std::runtime_error(std::string("Missing TSDuck ABI function ") + name); }
+        if (!address) { throw std::runtime_error(std::string("qvn_tsduck_bridge.dll: expected ABI 1, missing function ") + name); }
         // Win32 specifies GetProcAddress for typed function pointers.
         static_assert(sizeof(Function) == sizeof(address));
         return std::bit_cast<Function>(address);
@@ -181,7 +181,7 @@ std::optional<SignalMeasure> measure_of(const qvn_td_measure& measure)
 class TunerProxy final : public Tuner {
 public:
     TunerProxy(const BackendRequest& request, bool file)
-        : handle_(bridge().tuner_create(as_text(request.source), wait_of(request.lock_wait), file ? 1 : 0))
+        : handle_(bridge().tuner_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE))
     {
         if (!handle_) { throw std::runtime_error("TSDuck tuner creation failed"); }
     }
@@ -210,7 +210,7 @@ public:
     std::vector<TunerDevice> list() const override
     {
         CallbackOutput<std::vector<TunerDevice>> output{};
-        const auto status = bridge().inventory(file_ ? 1 : 0, &output,
+        const auto status = bridge().inventory(file_ ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE, &output,
             [](void* context, qvn_td_text name, qvn_td_text detail, const qvn_td_text* systems, uint64_t count) noexcept {
                 auto& out = *static_cast<CallbackOutput<std::vector<TunerDevice>>*>(context);
                 if (out.failed) { return; }
@@ -279,7 +279,7 @@ class StreamProxy final : public MultiplexStream {
 public:
     StreamProxy(const BackendRequest& request, bool file, PacketFanOut& packets, GuideStore& events, SignalBoard& signal, std::size_t tuner)
         : packets_(packets), events_(events), signal_(signal), tuner_(tuner),
-          handle_(bridge().stream_create(as_text(request.source), wait_of(request.lock_wait), file ? 1 : 0,
+          handle_(bridge().stream_create(as_text(request.source), wait_of(request.lock_wait), file ? QVN_TD_SOURCE_RECORDING : QVN_TD_SOURCE_DEVICE,
               this, on_packets, on_event, on_signal, on_end))
     {
         if (!handle_) { throw std::runtime_error("TSDuck stream creation failed"); }
@@ -362,7 +362,7 @@ private:
 
 } // namespace
 
-TsduckBackend::TsduckBackend(BackendRequest request) : request_(std::move(request)) {}
+TsduckBackend::TsduckBackend(BackendRequest request) : request_(std::move(request)) { (void)bridge(); }
 std::unique_ptr<Tuner> TsduckBackend::tuner(std::size_t index) const
 {
     if (index != 0) { throw std::out_of_range("TSDuck tuner index"); }
@@ -374,7 +374,7 @@ std::unique_ptr<ReceptionFactory> TsduckBackend::reception(GuideStore& events, S
 }
 std::unique_ptr<DeviceInventory> TsduckBackend::inventory() const { return std::make_unique<InventoryProxy>(false); }
 
-TsFileBackend::TsFileBackend(BackendRequest request) : request_(std::move(request)) {}
+TsFileBackend::TsFileBackend(BackendRequest request) : request_(std::move(request)) { (void)bridge(); }
 std::unique_ptr<Tuner> TsFileBackend::tuner(std::size_t index) const
 {
     if (index != 0) { throw std::out_of_range("TSDuck tuner index"); }
@@ -386,6 +386,15 @@ std::unique_ptr<ReceptionFactory> TsFileBackend::reception(GuideStore& events, S
 }
 std::unique_ptr<DeviceInventory> TsFileBackend::inventory() const { return std::make_unique<InventoryProxy>(true); }
 
+std::expected<std::shared_ptr<TsduckDecoding>, std::string> TsduckDecoding::open()
+{
+    try {
+        (void)bridge();
+        return std::shared_ptr<TsduckDecoding>(new TsduckDecoding());
+    } catch (const std::exception& error) {
+        return std::unexpected(std::string(error.what()));
+    }
+}
 std::unique_ptr<ServiceFilter> TsduckDecoding::filter(domain::ServiceId service) const
 {
     return std::make_unique<FilterProxy>(service);

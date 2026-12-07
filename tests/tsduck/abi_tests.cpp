@@ -2,7 +2,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <future>
 #include <string>
+#include <vector>
+#include <utility>
 
 TEST_CASE("The C ABI rejects invalid arguments and names file errors", "[tsduck][abi]")
 {
@@ -38,31 +45,7 @@ TEST_CASE("Packet decoding crosses the C interface without allocating for the ca
 
 namespace {
 
-std::array<uint8_t, 188> eit_packet()
-{
-    // One EIT p/f section: MJD 40587, 01:02:03 UTC, one hour.
-    std::array<uint8_t, 188> packet{};
-    packet.fill(0xFF);
-    constexpr uint8_t data[] = {
-        0x47, 0x40, 0x12, 0x10, 0x00,
-        0x4E, 0xF0, 0x24, 0x06, 0x0F, 0xC1, 0, 0,
-        0x00, 0xCB, 0x21, 0x7C, 0, 0x4E,
-        0x12, 0x34, 0x9E, 0x8B, 0x01, 0x02, 0x03, 0x01, 0, 0, 0x80, 0x09,
-        0x4D, 0x07, 'i', 't', 'a', 2, 'T', 'V', 0
-    };
-    std::copy(std::begin(data), std::end(data), packet.begin());
-    uint32_t crc = 0xFFFFFFFF;
-    for (std::size_t at = 5; at < sizeof(data); ++at) {
-        crc ^= static_cast<uint32_t>(packet[at]) << 24;
-        for (unsigned bit = 0; bit < 8; ++bit) {
-            crc = (crc << 1) ^ ((crc & 0x80000000u) != 0 ? 0x04C11DB7u : 0u);
-        }
-    }
-    for (unsigned at = 0; at < 4; ++at) {
-        packet[sizeof(data) + at] = static_cast<uint8_t>(crc >> (24 - at * 8));
-    }
-    return packet;
-}
+std::array<uint8_t, 188> announced_event(uint16_t service, std::vector<uint8_t> title, uint8_t continuity);
 
 } // namespace
 
@@ -82,7 +65,7 @@ TEST_CASE("The DLL sends raw UTC events and borrowed UTF-8 through the decoder c
         } catch (...) {}
     });
     REQUIRE(reader);
-    auto packet = eit_packet();
+    auto packet = announced_event(1551, {'T', 'V'}, 0);
     CHECK(qvn_td_event_reader_read(reader, packet.data(), packet.size()) == QVN_TD_OK);
     CHECK(received.calls == 1);
     CHECK(received.network == 8572);
@@ -97,4 +80,231 @@ TEST_CASE("The DLL sends raw UTC events and borrowed UTF-8 through the decoder c
     CHECK(qvn_td_event_reader_read(reader, packet.data(), packet.size()) == QVN_TD_OK);
     CHECK(received.calls == 1);
     qvn_td_event_reader_destroy(reader);
+}
+
+TEST_CASE("C ABI validation refuses null arguments, oversized text and partial packets on every entry", "[tsduck][abi]")
+{
+    const uint8_t bytes[188]{};
+    const char path[] = "qvn-absent-abi-recording.ts";
+    const qvn_td_text source{path, sizeof(path) - 1};
+    const auto svc = [](void*, const qvn_td_service*) noexcept {};
+    const auto event = [](void*, const qvn_td_event*) noexcept {};
+    const auto packet = [](void*, const uint8_t*, uint64_t) noexcept {};
+    const auto signal = [](void*, const qvn_td_signal*) noexcept {};
+    const auto ended = [](void*) noexcept {};
+    const auto device = [](void*, qvn_td_text, qvn_td_text, const qvn_td_text*, uint64_t) noexcept {};
+    CHECK(qvn_td_tuner_create({path, 1024u * 1024u + 1}, 100, 1) == nullptr);
+    CHECK(qvn_td_tuner_create(source, 100, 2) == nullptr);
+    CHECK(qvn_td_services(nullptr, nullptr, svc) == QVN_TD_FAILED);
+    CHECK(qvn_td_inventory(1, nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_inventory(2, nullptr, device) == QVN_TD_FAILED);
+    CHECK(qvn_td_stream_create({nullptr, 1}, 100, 1, nullptr, packet, event, signal, ended) == nullptr);
+    CHECK(qvn_td_stream_create(source, 100, 2, nullptr, packet, event, signal, ended) == nullptr);
+    CHECK(qvn_td_stream_create(source, 100, 1, nullptr, nullptr, event, signal, ended) == nullptr);
+    CHECK(qvn_td_stream_create(source, 100, 1, nullptr, packet, nullptr, signal, ended) == nullptr);
+    CHECK(qvn_td_stream_create(source, 100, 1, nullptr, packet, event, nullptr, ended) == nullptr);
+    CHECK(qvn_td_stream_create(source, 100, 1, nullptr, packet, event, signal, nullptr) == nullptr);
+    CHECK(qvn_td_stream_start(nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_event_reader_create(nullptr, nullptr) == nullptr);
+    CHECK(qvn_td_event_reader_read(nullptr, bytes, sizeof(bytes)) == QVN_TD_FAILED);
+    CHECK(qvn_td_filter_read(nullptr, bytes, sizeof(bytes), nullptr, packet) == QVN_TD_FAILED);
+    CHECK(qvn_td_services_read(bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_services_read(bytes, sizeof(bytes) - 1, nullptr, svc) == QVN_TD_FAILED);
+    CHECK(qvn_td_services_read(bytes, 128u * 1024u * 1024u + 188, nullptr, svc) == QVN_TD_FAILED);
+
+    auto* tuner = qvn_td_tuner_create(source, 100, 1);
+    REQUIRE(tuner);
+    CHECK(qvn_td_services(tuner, nullptr, nullptr) == QVN_TD_FAILED);
+    const qvn_td_carrier impossible{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, 256, 0, 0};
+    CHECK(qvn_td_tune(tuner, &impossible) == QVN_TD_FAILED);
+    CHECK(qvn_td_last_failure(tuner).size != 0);
+    qvn_td_tuner_destroy(tuner);
+
+    auto* stream = qvn_td_stream_create(source, 100, 1, nullptr, packet, event, signal, ended);
+    REQUIRE(stream);
+    CHECK(qvn_td_stream_start(stream, nullptr) == QVN_TD_FAILED);
+    qvn_td_stream_destroy(stream);
+
+    auto* filter = qvn_td_filter_create(1);
+    REQUIRE(filter);
+    CHECK(qvn_td_filter_read(filter, bytes, sizeof(bytes), nullptr, nullptr) == QVN_TD_FAILED);
+    CHECK(qvn_td_filter_read(filter, nullptr, 188, nullptr, packet) == QVN_TD_FAILED);
+    CHECK(qvn_td_filter_read(filter, bytes, 187, nullptr, packet) == QVN_TD_FAILED);
+    CHECK(qvn_td_filter_read(filter, bytes, 128u * 1024u * 1024u + 188, nullptr, packet) == QVN_TD_FAILED);
+    qvn_td_filter_destroy(filter);
+
+    auto* reader = qvn_td_event_reader_create(nullptr, event);
+    REQUIRE(reader);
+    CHECK(qvn_td_event_reader_read(reader, nullptr, 188) == QVN_TD_FAILED);
+    CHECK(qvn_td_event_reader_read(reader, bytes, 187) == QVN_TD_FAILED);
+    CHECK(qvn_td_event_reader_read(reader, bytes, 128u * 1024u * 1024u + 188) == QVN_TD_FAILED);
+    qvn_td_event_reader_destroy(reader);
+}
+
+TEST_CASE("Stopping or destroying a stream waits for the callback to return", "[tsduck][abi]")
+{
+    using namespace std::chrono_literals;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("qvn-abi-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ts");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); }
+    } cleanup{path};
+    {
+        std::array<uint8_t, 376> bytes{};
+        bytes[0] = bytes[188] = 0x47;
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(file.good());
+    }
+
+    const auto utf8 = path.u8string();
+    const std::string source(utf8.begin(), utf8.end());
+    const qvn_td_carrier carrier{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 0};
+    for (const bool destroy : {false, true}) {
+        struct Gate {
+            std::promise<void> entered;
+            std::shared_future<void> release;
+            std::atomic<int> ended{0};
+            std::atomic<bool> first{true};
+        };
+        std::promise<void> release;
+        Gate gate{std::promise<void>{}, release.get_future().share()};
+        auto entered = gate.entered.get_future();
+        auto* stream = qvn_td_stream_create({source.data(), source.size()}, 100, 1, &gate,
+            [](void* context, const uint8_t*, uint64_t) noexcept {
+                auto& held = *static_cast<Gate*>(context);
+                if (held.first.exchange(false)) {
+                    held.entered.set_value();
+                    held.release.wait();
+                }
+            }, [](void*, const qvn_td_event*) noexcept {}, [](void*, const qvn_td_signal*) noexcept {},
+            [](void* context) noexcept { ++static_cast<Gate*>(context)->ended; });
+        REQUIRE(stream);
+        REQUIRE(qvn_td_stream_start(stream, &carrier) == QVN_TD_OK);
+        const auto entered_status = entered.wait_for(2s);
+        auto stopping = std::async(std::launch::async, [=] {
+            if (destroy) { qvn_td_stream_destroy(stream); }
+            else { qvn_td_stream_stop(stream); }
+        });
+        const auto before_release = stopping.wait_for(50ms);
+        release.set_value();
+        stopping.get();
+        CHECK(entered_status == std::future_status::ready);
+        CHECK(before_release == std::future_status::timeout);
+        CHECK(gate.ended.load() == 1);
+        if (!destroy) { qvn_td_stream_destroy(stream); }
+    }
+}
+
+namespace {
+
+std::array<uint8_t, 188> raw_section(uint16_t pid, std::vector<uint8_t> section, uint8_t continuity = 0)
+{
+    const auto length = section.size() + 1;
+    section[1] = static_cast<uint8_t>(0xF0 | (length >> 8));
+    section[2] = static_cast<uint8_t>(length);
+    uint32_t crc = 0xFFFFFFFF;
+    for (const uint8_t byte : section) {
+        crc ^= static_cast<uint32_t>(byte) << 24;
+        for (unsigned bit = 0; bit < 8; ++bit) {
+            crc = (crc << 1) ^ ((crc & 0x80000000u) != 0 ? 0x04C11DB7u : 0u);
+        }
+    }
+    for (unsigned at = 0; at < 4; ++at) { section.push_back(static_cast<uint8_t>(crc >> (24 - at * 8))); }
+    std::array<uint8_t, 188> result{};
+    result.fill(0xFF);
+    result[0] = 0x47;
+    result[1] = static_cast<uint8_t>(0x40 | (pid >> 8));
+    result[2] = static_cast<uint8_t>(pid);
+    result[3] = static_cast<uint8_t>(0x10 | continuity);
+    result[4] = 0;
+    std::copy(section.begin(), section.end(), result.begin() + 5);
+    return result;
+}
+
+std::array<uint8_t, 188> described_service(std::vector<uint8_t> name)
+{
+    const auto size = static_cast<uint8_t>(name.size());
+    std::vector<uint8_t> section{0x42, 0, 0, 0, 0xCB, 0xC1, 0, 0,
+        0x21, 0x7C, 0xFF, 0x06, 0x0F, 0xFF, 0x80, static_cast<uint8_t>(6 + size),
+        0x48, static_cast<uint8_t>(4 + size), 1, 1, 'P', size};
+    section.insert(section.end(), name.begin(), name.end());
+    return raw_section(0x11, std::move(section));
+}
+
+std::array<uint8_t, 188> announced_event(uint16_t service, std::vector<uint8_t> title, uint8_t continuity)
+{
+    const auto size = static_cast<uint8_t>(title.size());
+    std::vector<uint8_t> section{0x4E, 0, 0, static_cast<uint8_t>(service >> 8), static_cast<uint8_t>(service),
+        0xC1, 0, 0, 0, 0xCB, 0x21, 0x7C, 0, 0x4E, 0x12, 0x34, 0x9E, 0x8B,
+        0x01, 0x02, 0x03, 0x01, 0, 0, 0x80, static_cast<uint8_t>(7 + size),
+        0x4D, static_cast<uint8_t>(5 + size), 'i', 't', 'a', size};
+    section.insert(section.end(), title.begin(), title.end());
+    section.push_back(0);
+    return raw_section(0x12, std::move(section), continuity);
+}
+
+} // namespace
+
+TEST_CASE("Service decoding refuses corrupt and incomplete sections and preserves broadcast accents", "[tsduck][abi]")
+{
+    std::vector<std::string> names;
+    const auto service = [](void* context, const qvn_td_service* value) noexcept {
+        try {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(value->name.data,
+                static_cast<std::size_t>(value->name.size));
+        } catch (...) {}
+    };
+    const auto valid = described_service({'C', 'i', 't', 't', 0xC1, 'a'});
+    auto corrupt = valid;
+    corrupt[20] ^= 1;
+    CHECK(qvn_td_services_read(corrupt.data(), corrupt.size(), &names, service) == QVN_TD_NO_SIGNAL);
+    auto incomplete = valid;
+    incomplete[6] = 0xF1;
+    incomplete[7] = 0x80;
+    CHECK(qvn_td_services_read(incomplete.data(), incomplete.size(), &names, service) == QVN_TD_NO_SIGNAL);
+    CHECK(names.empty());
+    CHECK(qvn_td_services_read(valid.data(), valid.size(), &names, service) == QVN_TD_OK);
+    REQUIRE(names.size() == 1);
+    CHECK(names[0] == "Citt\xC3\xA0");
+}
+
+TEST_CASE("An invalid encoded title does not discard a following event", "[tsduck][abi]")
+{
+    std::vector<std::string> titles;
+    const auto callback = [](void* context, const qvn_td_event* event) noexcept {
+        try {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(event->title.data,
+                static_cast<std::size_t>(event->title.size));
+        } catch (...) {}
+    };
+    auto* reader = qvn_td_event_reader_create(&titles, callback);
+    REQUIRE(reader);
+    const auto accented = announced_event(1, {'C', 0xC1, 'e'}, 0);
+    const auto invalid = announced_event(2, {0x15, 'a', 0xC3, 0x28, 0xFF, 'b', 0xE2, 0x82}, 1);
+    auto incomplete = announced_event(3, {'x'}, 2);
+    incomplete[6] = 0xF1;
+    incomplete[7] = 0x80;
+    const auto after = announced_event(4, {'D','o','p','o'}, 3);
+    for (const auto& packet : {accented, invalid, incomplete, after}) {
+        CHECK(qvn_td_event_reader_read(reader, packet.data(), packet.size()) == QVN_TD_OK);
+    }
+    qvn_td_event_reader_destroy(reader);
+    REQUIRE(titles.size() == 3);
+    CHECK(titles[0] == "C\xC3\xA8");
+    CHECK(titles[1].find('a') != std::string::npos);
+    CHECK(titles[2] == "Dopo");
+}
+
+TEST_CASE("A filter for a missing service emits no packets from a valid programme table", "[tsduck][abi]")
+{
+    const auto pat = raw_section(0, {0, 0, 0, 0, 0xCB, 0xC1, 0, 0, 0x06, 0x0F, 0xE1, 0x00});
+    auto* filter = qvn_td_filter_create(1552);
+    REQUIRE(filter);
+    int calls = 0;
+    CHECK(qvn_td_filter_read(filter, pat.data(), pat.size(), &calls,
+        [](void* context, const uint8_t*, uint64_t) noexcept { ++*static_cast<int*>(context); }) == QVN_TD_OK);
+    CHECK(calls == 0);
+    qvn_td_filter_destroy(filter);
 }
