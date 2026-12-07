@@ -1,4 +1,7 @@
+#include <atomic>
+#include <chrono>
 #include <memory>
+#include <thread>
 #include <optional>
 #include <string>
 #include <vector>
@@ -46,7 +49,8 @@ public:
 constexpr const char* secret = "0123456789abcdef";
 
 struct Served {
-    explicit Served(std::string token = secret) : api(guide, lineup, scans, std::move(token), std::make_shared<spdlog::logger>("test"))
+    explicit Served(std::string token = secret)
+        : api(guide, lineup, scans, std::move(token), signal, std::make_shared<spdlog::logger>("test"), std::chrono::milliseconds(5))
     {
         port = api.start("127.0.0.1", 0).value();
     }
@@ -54,6 +58,7 @@ struct Served {
     FixedGuide guide;
     FixedLineup lineup;
     FakeScans scans;
+    qvn::application::SignalBoard signal{2};
     NativeApiFrontend api;
     std::uint16_t port = 0;
 };
@@ -161,4 +166,72 @@ TEST_CASE("A scan the device cannot start is a conflict naming why", "[delivery]
     REQUIRE(answer);
     CHECK(answer->status == 409);
     CHECK(answer->body == R"({"code":"tuner.busy"})");
+}
+TEST_CASE("The signal names each tuner, closed or with what its driver states", "[delivery][api]")
+{
+    Served served;
+    httplib::Client client("127.0.0.1", served.port);
+    using qvn::application::SignalMeasure;
+    using qvn::application::SignalUnit;
+
+    const auto closed = client.Get("/api/v1/signal");
+    served.signal.publish(1, {true, SignalMeasure{74, SignalUnit::percent}, SignalMeasure{-1500, SignalUnit::millidecibel}});
+    served.signal.publish(0, {false, std::nullopt, SignalMeasure{9, SignalUnit::counter}});
+    served.signal.publish(7, {true, std::nullopt, std::nullopt});
+    const auto open = client.Get("/api/v1/signal");
+    served.signal.clear(0);
+    served.signal.clear(9);
+    const auto cleared = client.Get("/api/v1/signal");
+
+    REQUIRE(closed);
+    CHECK(closed->body == R"([{"tuner":0,"open":false},{"tuner":1,"open":false}])");
+    REQUIRE(open);
+    CHECK(open->body
+        == R"([{"tuner":0,"open":true,"locked":false,"strength":null,"noiseRatio":{"value":9,"unit":"counter"}},)"
+           R"({"tuner":1,"open":true,"locked":true,"strength":{"value":74,"unit":"percent"},"noiseRatio":{"value":-1500,"unit":"millidecibel"}}])");
+    REQUIRE(cleared);
+    CHECK(cleared->body.starts_with(R"([{"tuner":0,"open":false},{"tuner":1,"open":true)"));
+}
+
+TEST_CASE("A client asking for events is sent readings until it leaves, and the frontend then stops", "[delivery][api]")
+{
+    Served served;
+    std::string received;
+    {
+        httplib::Client client("127.0.0.1", served.port);
+        const auto answer = client.Get("/api/v1/signal", httplib::Headers{{"Accept", "text/event-stream"}},
+            [&](const char* data, std::size_t length) {
+                received.append(data, length);
+                if (received.find("\n\n") != std::string::npos) {
+                    served.signal.publish(0, {true, std::nullopt, std::nullopt});
+                }
+                return received.find(R"("locked":true)") == std::string::npos;
+            });
+        CHECK_FALSE(answer);
+    }
+
+    CHECK(received.starts_with("data: [{\"tuner\":0,\"open\":false}"));
+    CHECK(received.find(R"("locked":true)") != std::string::npos);
+    served.api.stop();
+}
+
+TEST_CASE("Stopping the frontend ends a signal stream still being read", "[delivery][api]")
+{
+    Served served;
+    std::atomic<int> events{0};
+    std::jthread reader([&] {
+        httplib::Client client("127.0.0.1", served.port);
+        client.Get("/api/v1/signal", httplib::Headers{{"Accept", "text/event-stream"}}, [&](const char*, std::size_t) {
+            ++events;
+            return true;
+        });
+    });
+    while (events == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    served.api.stop();
+    reader.join();
+
+    CHECK(events > 0);
 }

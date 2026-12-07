@@ -147,7 +147,8 @@ int main(int argc, char* argv[])
 
     application::MultiplexSharing sharing(1);
     application::GuideStore events(most_guide_events);
-    adapters::TsduckReception reception({options->device}, lock_wait, events);
+    application::SignalBoard signal(1);
+    adapters::TsduckReception reception({options->device}, lock_wait, events, signal);
     listen_for_guide(*options, lineup, carriers, reception, events, *log);
     const application::LineupGuide guide(lineup, events);
     const application::ChannelNumbering numbering;
@@ -155,7 +156,7 @@ int main(int argc, char* argv[])
     application::ScanJob scans(rescan, sharing, lineup, carriers, [device = options->device](std::size_t) {
         return std::make_unique<adapters::TsduckTuner>(device, lock_wait);
     });
-    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), log);
+    delivery::NativeApiFrontend api(guide, lineup, scans, token_from_environment(*log), signal, log);
     if (const auto api_port = api.start(options->listen, options->api_port); !api_port) {
         log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;

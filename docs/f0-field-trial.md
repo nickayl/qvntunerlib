@@ -29,6 +29,7 @@ Facts measured on 2026-12-07 with one tuner on one antenna in Sicily; the last t
 | TSDuck as a library from our own process | BDA is COM: the thread must be initialized for it, and the names and model files of TSDuck must sit beside its library, or every tune fails at once |
 | Tuner held by another process | a second `tsp` on the adapter while a first one holds it fails at once with "cannot start DirectShow graph: a device attached to the system is not functioning"; the same text comes when the tuner is opened straight after another process closed it. That text therefore means a busy tuner: qvntuner names it `tuner.busy`, keeps one owner per adapter and waits before reopening |
 | `tsp -P tables --all-sections` with XML | refused; binary output works |
+| Signal while locked on 546 MHz | `getSignalState` gives lock and a strength of 54 to 55 labelled millidecibel, which is not a plausible decibel figure, and no signal to noise ratio: a meter must not trust the unit of this driver, and a ratio needs the vendor property set |
 
 ## Owed
 

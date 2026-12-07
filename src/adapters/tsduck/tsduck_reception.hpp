@@ -6,6 +6,7 @@
 
 #include "application/guide_store.hpp"
 #include "application/reception.hpp"
+#include "application/signal_board.hpp"
 
 namespace qvn::adapters {
 
@@ -16,7 +17,9 @@ public:
     /// @param devices The devices as TSDuck names them, one per tuner index.
     /// @param lock_wait The longest wait for a lock.
     /// @param events The store the events every tuner reads are kept in; it outlives this object.
-    TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events);
+    /// @param signal The board every tuner reads its signal onto; it outlives this object.
+    TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events,
+        application::SignalBoard& signal);
 
     /// @brief Makes the stream of one tuner.
     /// @param tuner The zero-based index of the tuner.
@@ -34,6 +37,7 @@ private:
     std::vector<std::string> devices_;
     std::chrono::milliseconds lock_wait_;
     application::GuideStore& events_;
+    application::SignalBoard& signal_;
 };
 
 } // namespace qvn::adapters

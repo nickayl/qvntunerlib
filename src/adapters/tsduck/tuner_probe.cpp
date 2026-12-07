@@ -22,7 +22,8 @@ int stream(const char* device, const domain::Frequency frequency, int seconds)
     application::PacketFanOut packets(64 * 1024 * 1024);
     const auto reader = packets.subscribe();
     application::GuideStore events(4096);
-    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events);
+    application::SignalBoard signal(1);
+    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0);
     const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
     if (const auto started = source.start(multiplex); !started) {
         std::cout << "not started: " << application::code_of(started.error()) << '\n';

@@ -7,6 +7,7 @@
 
 #include "application/guide_store.hpp"
 #include "application/reception.hpp"
+#include "application/signal_board.hpp"
 
 namespace qvn::adapters {
 
@@ -18,8 +19,10 @@ public:
     /// @param lock_wait The longest wait for a lock.
     /// @param packets Where the packets of the multiplex are published; closed when the stream ends.
     /// @param events The store the events the multiplex announces are kept in; it outlives this object.
+    /// @param signal The board the signal is read onto about once a second; it outlives this object.
+    /// @param tuner The index the board knows this tuner by.
     TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-        application::GuideStore& events);
+        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner);
 
     /// @brief Stops reading and waits for the reading thread.
     ~TsduckMultiplexStream() override;
@@ -38,6 +41,8 @@ private:
     std::chrono::milliseconds lock_wait_;
     application::PacketFanOut& packets_;
     application::GuideStore& events_;
+    application::SignalBoard& signal_;
+    std::size_t tuner_;
     std::jthread reading_;
 };
 

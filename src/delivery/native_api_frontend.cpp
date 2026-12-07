@@ -1,6 +1,8 @@
 #include "delivery/native_api_frontend.hpp"
 
 #include <format>
+#include <optional>
+#include <thread>
 #include <utility>
 
 #include "delivery/json_text.hpp"
@@ -26,8 +28,10 @@ std::string refused(std::string_view code)
 } // namespace
 
 NativeApiFrontend::NativeApiFrontend(const application::GuideSource& guide, const application::LineupSource& lineup,
-    application::ScanControl& scans, std::string token, std::shared_ptr<spdlog::logger> logger)
-    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), token_(std::move(token))
+    application::ScanControl& scans, std::string token, const application::SignalBoard& signal, std::shared_ptr<spdlog::logger> logger,
+    std::chrono::milliseconds signal_pace)
+    : DeliveryFrontend(std::move(logger)), guide_(guide), lineup_(lineup), scans_(scans), token_(std::move(token)), signal_(signal),
+      signal_pace_(signal_pace)
 {
 }
 
@@ -60,6 +64,21 @@ void NativeApiFrontend::mount(httplib::Server& server)
         document += ']';
         response.set_content(document, json);
     });
+    server.Get("/api/v1/signal", [this](const httplib::Request& request, httplib::Response& response) {
+        if (request.get_header_value("Accept").find("text/event-stream") == std::string::npos) {
+            response.set_content(signal_document(), json);
+            return;
+        }
+        response.set_header("Cache-Control", "no-store");
+        response.set_chunked_content_provider("text/event-stream", [this, first = true](std::size_t, httplib::DataSink& sink) mutable {
+            if (!first) {
+                std::this_thread::sleep_for(signal_pace_);
+            }
+            first = false;
+            const std::string event = "data: " + signal_document() + "\n\n";
+            return sink.write(event.data(), event.size());
+        });
+    });
     server.Get("/api/v1/scan", [this](const httplib::Request&, httplib::Response& response) {
         response.set_content(described(scans_.status()), json);
     });
@@ -80,6 +99,25 @@ void NativeApiFrontend::mount(httplib::Server& server)
         response.status = httplib::StatusCode::Accepted_202;
         response.set_content(described(scans_.status()), json);
     });
+}
+
+std::string NativeApiFrontend::signal_document() const
+{
+    const auto measure = [](const std::optional<application::SignalMeasure>& value) {
+        return value ? std::format(R"({{"value":{},"unit":"{}"}})", value->value, application::code_of(value->unit)) : std::string("null");
+    };
+    std::string document = "[";
+    for (std::size_t tuner = 0; tuner < signal_.tuners(); ++tuner) {
+        if (tuner > 0) {
+            document += ',';
+        }
+        const auto reading = signal_.read(tuner);
+        document += reading ? std::format(R"({{"tuner":{},"open":true,"locked":{},"strength":{},"noiseRatio":{}}})", tuner,
+                                  reading->locked, measure(reading->strength), measure(reading->noise_ratio))
+                            : std::format(R"({{"tuner":{},"open":false}})", tuner);
+    }
+    document += ']';
+    return document;
 }
 
 bool NativeApiFrontend::carries_token(const httplib::Request& request) const
