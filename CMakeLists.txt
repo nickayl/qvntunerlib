@@ -4,7 +4,7 @@ project(qvntuner VERSION 0.1.0 LANGUAGES CXX)
 # GCC is the reference compiler and takes C++26; MSVC names no such dialect and takes its latest.
 if(MSVC)
     set(CMAKE_CXX_STANDARD 23)
-    add_compile_options(/std:c++latest)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/std:c++latest>)
 else()
     set(CMAKE_CXX_STANDARD 26)
 endif()

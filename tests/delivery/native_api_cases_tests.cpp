@@ -1,0 +1,194 @@
+#include <cstdint>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "delivery/native_api_frontend.hpp"
+
+using namespace qvn::application;
+using qvn::delivery::NativeApiFrontend;
+
+namespace {
+
+nlohmann::json cases()
+{
+    std::ifstream file(QVN_CONTRACT_DIR "/nativeApiCases.json");
+    return nlohmann::json::parse(file);
+}
+
+class NoGuide final : public GuideSource {
+public:
+    std::string document() const override { return "<tv/>"; }
+};
+
+class ListedLineup final : public LineupSource {
+public:
+    std::vector<NumberedService> services() const override { return listed; }
+
+    std::vector<NumberedService> listed;
+};
+
+class ListedDevices final : public DeviceInventory {
+public:
+    std::vector<TunerDevice> list() const override { return present; }
+
+    std::vector<TunerDevice> present;
+};
+
+class ScriptedScans final : public ScanControl {
+public:
+    std::expected<void, ScanStartError> start() override
+    {
+        if (refusal) {
+            return std::unexpected(*refusal);
+        }
+        return {};
+    }
+
+    ScanStatus status() const override { return current; }
+
+    std::optional<ScanStartError> refusal;
+    ScanStatus current;
+};
+
+// One served interface over what a case sets.
+struct Served {
+    Served(std::string token, std::size_t tuners)
+        : signal(tuners), api(guide, lineup, scans, std::move(token), signal, devices, std::make_shared<spdlog::logger>("test"))
+    {
+        port = api.start("127.0.0.1", 0).value();
+    }
+
+    std::string get(const std::string& path)
+    {
+        const auto answer = httplib::Client("127.0.0.1", port).Get(path);
+        REQUIRE(answer);
+        REQUIRE(answer->status == 200);
+        return answer->body;
+    }
+
+    NoGuide guide;
+    ListedLineup lineup;
+    ScriptedScans scans;
+    SignalBoard signal;
+    ListedDevices devices;
+    NativeApiFrontend api;
+    std::uint16_t port = 0;
+};
+
+ScanOutcome outcome_of(const std::string& code)
+{
+    for (const ScanOutcome each : {ScanOutcome::none, ScanOutcome::completed, ScanOutcome::interrupted, ScanOutcome::nothing_found}) {
+        if (code_of(each) == code) {
+            return each;
+        }
+    }
+    throw std::invalid_argument("the cases name an outcome this build does not know: " + code);
+}
+
+std::optional<SignalMeasure> measure_of(const nlohmann::json& stated)
+{
+    if (stated.is_null()) {
+        return std::nullopt;
+    }
+    const std::string unit = stated.at("unit");
+    for (const SignalUnit each : {SignalUnit::counter, SignalUnit::percent, SignalUnit::millidecibel}) {
+        if (code_of(each) == unit) {
+            return SignalMeasure{stated.at("value").get<long long>(), each};
+        }
+    }
+    throw std::invalid_argument("the cases name a unit this build does not know: " + unit);
+}
+
+} // namespace
+
+TEST_CASE("The shared cases state this build's version of the interface and its health", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    Served served("", 1);
+
+    CHECK(shared.at("api").get<int>() == NativeApiFrontend::version);
+    CHECK(served.get(shared.at("health").at("path")) == shared.at("health").at("body").get<std::string>());
+}
+
+TEST_CASE("Every scan status of the shared cases is written byte for byte", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    REQUIRE(shared.at("scan").size() >= 4);
+    Served served("", 1);
+    for (const auto& entry : shared.at("scan")) {
+        INFO(entry.at("name").get<std::string>());
+        served.scans.current = ScanStatus{entry.at("running"), entry.at("asked"), entry.at("total"), entry.at("services"),
+            outcome_of(entry.at("outcome"))};
+        CHECK(served.get("/api/v1/scan") == entry.at("body").get<std::string>());
+    }
+}
+
+TEST_CASE("Every refusal to scan of the shared cases carries its status and its code", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    REQUIRE(shared.at("scanRefusals").size() >= 4);
+    for (const auto& entry : shared.at("scanRefusals")) {
+        INFO(entry.at("name").get<std::string>());
+        Served served(entry.at("token").get<std::string>(), 1);
+        if (!entry.at("refusal").is_null()) {
+            const std::string code = entry.at("refusal");
+            served.scans.refusal = code == code_of(ScanStartError::tuner_busy) ? ScanStartError::tuner_busy : ScanStartError::already_running;
+            REQUIRE(code_of(*served.scans.refusal) == code);
+        }
+
+        const auto answer = httplib::Client("127.0.0.1", served.port)
+            .Post("/api/v1/scan", httplib::Headers{{"Authorization", entry.at("sent").get<std::string>()}}, "", "application/json");
+
+        REQUIRE(answer);
+        CHECK(answer->status == entry.at("status").get<int>());
+        CHECK(answer->body == entry.at("body").get<std::string>());
+    }
+}
+
+TEST_CASE("Every signal document of the shared cases is written byte for byte", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    REQUIRE(shared.at("signal").size() >= 3);
+    for (const auto& entry : shared.at("signal")) {
+        INFO(entry.at("name").get<std::string>());
+        const auto& tuners = entry.at("tuners");
+        Served served("", tuners.size());
+        for (std::size_t index = 0; index < tuners.size(); ++index) {
+            if (tuners[index].at("open").get<bool>()) {
+                served.signal.publish(index, SignalReading{tuners[index].at("locked"), measure_of(tuners[index].at("strength")),
+                    measure_of(tuners[index].at("noiseRatio"))});
+            }
+        }
+        CHECK(served.get("/api/v1/signal") == entry.at("body").get<std::string>());
+    }
+}
+
+TEST_CASE("Every device list and line-up of the shared cases is written byte for byte", "[delivery][api][contract]")
+{
+    const auto shared = cases();
+    Served served("", 1);
+    for (const auto& entry : shared.at("devices")) {
+        INFO(entry.at("name").get<std::string>());
+        served.devices.present.clear();
+        for (const auto& device : entry.at("devices")) {
+            served.devices.present.push_back(TunerDevice{device.at("name"), device.at("detail"), device.at("systems").get<std::vector<std::string>>()});
+        }
+        CHECK(served.get("/api/v1/devices") == entry.at("body").get<std::string>());
+    }
+    for (const auto& entry : shared.at("lineup")) {
+        INFO(entry.at("name").get<std::string>());
+        served.lineup.listed.clear();
+        for (const auto& channel : entry.at("channels")) {
+            served.lineup.listed.push_back(NumberedService{ScannedService{channel.at("originalNetwork"), channel.at("transportStream"),
+                qvn::domain::ServiceId(channel.at("service").get<std::uint16_t>()), std::nullopt, channel.at("name")}, channel.at("number")});
+        }
+        CHECK(served.get("/api/v1/lineup") == entry.at("body").get<std::string>());
+    }
+}
