@@ -9,6 +9,7 @@ namespace qvn::host {
 namespace {
 
 constexpr std::size_t longest_name = 64;
+constexpr std::uint16_t longest_guide_listen = 600;
 
 // Reads a whole unsigned number in a base, or nothing when any character is left over.
 template <typename Number>
@@ -56,7 +57,8 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
             options.verbose = true;
             continue;
         }
-        if (option != "--carrier" && option != "--device" && option != "--listen" && option != "--port" && option != "--device-id"
+        if (option != "--carrier" && option != "--device" && option != "--listen" && option != "--port" && option != "--api-port" && option != "--guide-seconds"
+            && option != "--device-id"
             && option != "--name") {
             return std::unexpected("unknown option: " + std::string(option));
         }
@@ -91,6 +93,18 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
                 return std::unexpected(refused);
             }
             options.port = *port;
+        } else if (option == "--api-port") {
+            const auto port = whole<std::uint16_t>(value);
+            if (!port || *port == 0) {
+                return std::unexpected(refused);
+            }
+            options.api_port = *port;
+        } else if (option == "--guide-seconds") {
+            const auto seconds = whole<std::uint16_t>(value);
+            if (!seconds || *seconds > longest_guide_listen) {
+                return std::unexpected(refused);
+            }
+            options.guide_listen = std::chrono::seconds(*seconds);
         } else if (option == "--device-id") {
             const auto id = whole<std::uint32_t>(value, 16);
             // All ones is the wildcard a client asks every device by.
@@ -109,6 +123,9 @@ std::expected<HostOptions, std::string> HostOptionsReader::read(std::span<const 
 
     if (options.carriers.empty()) {
         return std::unexpected("no carrier to scan");
+    }
+    if (options.port == options.api_port) {
+        return std::unexpected("--port and --api-port name one port");
     }
     return options;
 }

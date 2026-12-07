@@ -1,8 +1,10 @@
 add_library(qvn_application STATIC
     channel_numbering.cpp
     guide_assembler.cpp
+    guide_store.cpp
     lineup.cpp
     lineup_assembler.cpp
+    lineup_guide.cpp
     multiplex_sharing.cpp
     packet_fan_out.cpp
     scan_use_case.cpp

@@ -13,6 +13,7 @@ add_library(qvn_delivery STATIC
     hdhomerun_discovery_responder.cpp
     hdhomerun_documents.cpp
     hdhomerun_frontend.cpp
+    native_api_frontend.cpp
     udp_socket.cpp)
 if(WIN32)
     target_link_libraries(qvn_delivery PUBLIC ws2_32)

@@ -29,6 +29,20 @@ struct GuideEvent {
     std::string description;
 };
 
+/// @brief Names the channel a guide writes the events of one service under.
+struct GuideChannel {
+    /// @brief The network the service was first carried by.
+    std::uint16_t original_network;
+    /// @brief The transport stream that carries the service.
+    std::uint16_t transport_stream;
+    /// @brief The service.
+    domain::ServiceId service;
+    /// @brief The number of the channel, which the guide identifies it by.
+    std::uint32_t number;
+    /// @brief The name a person reads.
+    std::string name;
+};
+
 /// @brief Writes the events of a scan as an XMLTV document.
 class GuideAssembler final {
 public:
@@ -38,6 +52,14 @@ public:
     /// channel and start, times in universal time, text escaped, bytes that are not UTF-8 replaced by
     /// U+FFFD and control characters dropped. Events of no length are left out.
     [[nodiscard]] std::string assemble(std::span<const GuideEvent> events) const;
+
+    /// @brief Assembles the guide of the channels given.
+    /// @param events The events, in any order; an event announced twice is written once, as last announced.
+    /// @param channels The channels, in the order to write them; of two naming one service the first stands.
+    /// @return An XMLTV document in UTF-8: each channel identified by its number and carrying its name,
+    /// programmes ordered by channel and start under the same rules as the other form. Events of a
+    /// service no channel names are left out.
+    [[nodiscard]] std::string assemble(std::span<const GuideEvent> events, std::span<const GuideChannel> channels) const;
 };
 
 } // namespace qvn::application

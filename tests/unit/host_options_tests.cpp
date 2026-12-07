@@ -93,3 +93,19 @@ TEST_CASE("An unknown option and an option left without its value are refused", 
     CHECK(refusal_of(read({"--carrier", "546000000", "--port"})) == "missing value of --port");
     CHECK(refusal_of(read({"--carrier"})) == "missing value of --carrier");
 }
+TEST_CASE("The guide port and the listening time are read, and their bounds refused by name", "[host][options]")
+{
+    const auto options = read({"--carrier", "546000000", "--api-port", "6000", "--guide-seconds", "0"});
+    REQUIRE(options.has_value());
+    CHECK(options->api_port == 6000);
+    CHECK(options->guide_listen == std::chrono::seconds(0));
+    CHECK(read({"--carrier", "546000000"})->api_port == 5005);
+    CHECK(read({"--carrier", "546000000"})->guide_listen == std::chrono::seconds(20));
+    CHECK(read({"--carrier", "546000000", "--guide-seconds", "600"}).has_value());
+
+    CHECK_THAT(read({"--carrier", "546000000", "--guide-seconds", "601"}).error(), ContainsSubstring("--guide-seconds"));
+    CHECK_THAT(read({"--carrier", "546000000", "--guide-seconds", "-1"}).error(), ContainsSubstring("--guide-seconds"));
+    CHECK_THAT(read({"--carrier", "546000000", "--api-port", "0"}).error(), ContainsSubstring("--api-port"));
+    CHECK(refusal_of(read({"--carrier", "546000000", "--api-port", "5004"})) == "--port and --api-port name one port");
+    CHECK(refusal_of(read({"--carrier", "546000000", "--port", "7000", "--api-port", "7000"})) == "--port and --api-port name one port");
+}

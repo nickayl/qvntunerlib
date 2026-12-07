@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -19,6 +20,10 @@ struct HostOptions {
     std::string listen = "127.0.0.1";
     /// @brief The port the documents and the channels are served on.
     std::uint16_t port = 5004;
+    /// @brief The port the guide and the health of the device are served on.
+    std::uint16_t api_port = 5005;
+    /// @brief The time each carrier is listened to for its guide before the device is served.
+    std::chrono::seconds guide_listen{20};
     /// @brief Whether discovery requests on the network are answered.
     bool discovery = false;
     /// @brief The identifier clients keep the device by.
@@ -37,11 +42,12 @@ public:
     /// @brief The options the host accepts, one per line.
     static constexpr std::string_view usage =
         "usage: qvntuner --carrier <hertz> [--carrier <hertz>]... [--device <name>] [--listen <ipv4>] [--port <1-65535>]\n"
-        "                [--device-id <8 hex digits>] [--name <text>] [--discovery] [--verbose]\n";
+        "                [--api-port <1-65535>] [--guide-seconds <0-600>] [--device-id <8 hex digits>] [--name <text>]\n"
+        "                [--discovery] [--verbose]\n";
 
     /// @brief Reads the arguments that follow the program name.
     /// @param arguments The arguments.
-    /// @return The options, or a sentence naming the first argument refused. At least one carrier is required.
+    /// @return The options, or a sentence naming the first argument refused. At least one carrier is required, and the two ports differ.
     [[nodiscard]] std::expected<HostOptions, std::string> read(std::span<const std::string_view> arguments) const;
 };
 

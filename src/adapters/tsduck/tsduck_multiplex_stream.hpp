@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 
+#include "application/guide_store.hpp"
 #include "application/reception.hpp"
 
 namespace qvn::adapters {
@@ -16,7 +17,9 @@ public:
     /// @param device The device as TSDuck names it, such as ":0" for the first adapter.
     /// @param lock_wait The longest wait for a lock.
     /// @param packets Where the packets of the multiplex are published; closed when the stream ends.
-    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets);
+    /// @param events The store the events the multiplex announces are kept in; it outlives this object.
+    TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
+        application::GuideStore& events);
 
     /// @brief Stops reading and waits for the reading thread.
     ~TsduckMultiplexStream() override;
@@ -34,6 +37,7 @@ private:
     std::string device_;
     std::chrono::milliseconds lock_wait_;
     application::PacketFanOut& packets_;
+    application::GuideStore& events_;
     std::jthread reading_;
 };
 

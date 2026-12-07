@@ -7,14 +7,14 @@
 
 namespace qvn::adapters {
 
-TsduckReception::TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait)
-    : devices_(std::move(devices)), lock_wait_(lock_wait)
+TsduckReception::TsduckReception(std::vector<std::string> devices, std::chrono::milliseconds lock_wait, application::GuideStore& events)
+    : devices_(std::move(devices)), lock_wait_(lock_wait), events_(events)
 {
 }
 
 std::unique_ptr<application::MultiplexStream> TsduckReception::stream(std::size_t tuner, application::PacketFanOut& packets)
 {
-    return std::make_unique<TsduckMultiplexStream>(devices_.at(tuner), lock_wait_, packets);
+    return std::make_unique<TsduckMultiplexStream>(devices_.at(tuner), lock_wait_, packets, events_);
 }
 
 std::unique_ptr<application::ServiceFilter> TsduckReception::filter(domain::ServiceId service)

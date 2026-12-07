@@ -1,4 +1,5 @@
 // Scans the carriers named on the command line and serves the channels found as an HDHomeRun device.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -14,6 +15,8 @@
 #include <spdlog/spdlog.h>
 
 #include "adapters/tsduck/tsduck_reception.hpp"
+#include "application/lineup_guide.hpp"
+#include "delivery/native_api_frontend.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "application/lineup_assembler.hpp"
 #include "application/tuned_channel_streams.hpp"
@@ -29,6 +32,7 @@ constexpr std::chrono::seconds lock_wait{8};
 constexpr std::chrono::seconds busy_wait{4};
 constexpr std::uint32_t terrestrial_bandwidth_hertz = 8'000'000;
 constexpr std::size_t viewer_backlog_bytes = 8 * 1024 * 1024;
+constexpr std::size_t most_guide_events = 200000;
 
 volatile std::sig_atomic_t stop_asked = 0;
 
@@ -37,14 +41,14 @@ extern "C" void ask_to_stop(int)
     stop_asked = 1;
 }
 
+using Carriers = std::vector<std::shared_ptr<const domain::Multiplex>>;
+
 // Scans once with a tuner of its own, which is closed before any channel is opened.
-std::vector<application::Channel> scan(const host::HostOptions& options, spdlog::logger& log)
+std::vector<application::Channel> scan(const host::HostOptions& options, const Carriers& carriers, spdlog::logger& log)
 {
-    std::vector<std::shared_ptr<const domain::Multiplex>> carriers;
     std::vector<const domain::Multiplex*> asked;
-    for (const domain::Frequency frequency : options.carriers) {
-        carriers.push_back(std::make_shared<domain::TerrestrialMultiplex>(frequency, terrestrial_bandwidth_hertz, std::nullopt));
-        asked.push_back(carriers.back().get());
+    for (const auto& carrier : carriers) {
+        asked.push_back(carrier.get());
     }
 
     adapters::TsduckTuner tuner(options.device, lock_wait);
@@ -62,6 +66,38 @@ std::vector<application::Channel> scan(const host::HostOptions& options, spdlog:
     return application::LineupAssembler().assemble(report, carriers);
 }
 
+// Listens to each carrier a channel came from, so the first guide asked is not empty.
+void listen_for_guide(const host::HostOptions& options, const application::Lineup& lineup, const Carriers& carriers,
+    application::ReceptionFactory& reception, const application::GuideStore& events, spdlog::logger& log)
+{
+    if (options.guide_listen == std::chrono::seconds::zero()) {
+        return;
+    }
+    const auto services = lineup.services();
+    for (const auto& carrier : carriers) {
+        const bool carries = std::ranges::any_of(services, [&](const application::NumberedService& listed) {
+            const auto channel = lineup.channel(listed.number);
+            return channel && channel->carrier == carrier;
+        });
+        if (!carries || stop_asked != 0) {
+            continue;
+        }
+
+        application::PacketFanOut unread(viewer_backlog_bytes);
+        const auto stream = reception.stream(0, unread);
+        if (const auto started = stream->start(*carrier); !started) {
+            log.warn("The guide of a carrier was not read: {}.", application::code_of(started.error()));
+            continue;
+        }
+        const auto until = std::chrono::steady_clock::now() + options.guide_listen;
+        while (stop_asked == 0 && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        stream->stop();
+        log.info("The guide holds {} events.", events.size());
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -77,8 +113,15 @@ int main(int argc, char* argv[])
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
 
+    Carriers carriers;
+    for (const domain::Frequency frequency : options->carriers) {
+        carriers.push_back(std::make_shared<domain::TerrestrialMultiplex>(frequency, terrestrial_bandwidth_hertz, std::nullopt));
+    }
+    std::signal(SIGINT, ask_to_stop);
+    std::signal(SIGTERM, ask_to_stop);
+
     application::Lineup lineup;
-    lineup.replace(scan(*options, *log));
+    lineup.replace(scan(*options, carriers, *log));
     const std::size_t channels = lineup.services().size();
     if (channels == 0) {
         log->error("The scan found no channel: nothing to serve.");
@@ -87,7 +130,15 @@ int main(int argc, char* argv[])
     log->info("The line-up holds {} channels.", channels);
 
     application::MultiplexSharing sharing(1);
-    adapters::TsduckReception reception({options->device}, lock_wait);
+    application::GuideStore events(most_guide_events);
+    adapters::TsduckReception reception({options->device}, lock_wait, events);
+    listen_for_guide(*options, lineup, carriers, reception, events, *log);
+    const application::LineupGuide guide(lineup, events);
+    delivery::NativeApiFrontend api(guide, log);
+    if (const auto api_port = api.start(options->listen, options->api_port); !api_port) {
+        log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
+        return 1;
+    }
     application::TunedChannelStreams streams(lineup, sharing, reception, viewer_backlog_bytes);
     delivery::HdHomeRunFrontend frontend(
         delivery::DeviceIdentity{std::format("{:08X}", options->device_id), options->name, "", 1}, lineup, streams, log);
@@ -102,8 +153,6 @@ int main(int argc, char* argv[])
         log->warn("Discovery is off: clients add the device by its address.");
     }
 
-    std::signal(SIGINT, ask_to_stop);
-    std::signal(SIGTERM, ask_to_stop);
     while (stop_asked == 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }

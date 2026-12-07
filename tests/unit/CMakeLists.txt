@@ -4,6 +4,7 @@ add_executable(qvn_unit_tests
     channel_numbering_tests.cpp
     frequency_tests.cpp
     guide_assembler_tests.cpp
+    guide_store_tests.cpp
     hdhomerun_discovery_responder_tests.cpp
     hdhomerun_discovery_tests.cpp
     hdhomerun_documents_tests.cpp
@@ -12,6 +13,7 @@ add_executable(qvn_unit_tests
     lcn_tests.cpp
     lineup_assembler_tests.cpp
     multiplex_sharing_tests.cpp
+    native_api_frontend_tests.cpp
     no_dialogs.cpp
     packet_fan_out_tests.cpp
     multiplex_tests.cpp

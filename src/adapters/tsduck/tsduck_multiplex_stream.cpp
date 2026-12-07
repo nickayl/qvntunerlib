@@ -1,5 +1,7 @@
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 
+#include "adapters/tsduck/tsduck_event_reader.hpp"
+
 #include <future>
 #include <utility>
 #include <vector>
@@ -30,8 +32,9 @@ private:
 
 } // namespace
 
-TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets)
-    : device_(std::move(device)), lock_wait_(lock_wait), packets_(packets)
+TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
+    application::GuideStore& events)
+    : device_(std::move(device)), lock_wait_(lock_wait), packets_(packets), events_(events)
 {
 }
 
@@ -55,13 +58,16 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
         }
 
         const StopRequested stop_requested(stop);
+        TsduckEventReader guide(events_, [] { return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()); });
         std::vector<ts::TSPacket> buffer(packets_per_read);
         while (!stop.stop_requested()) {
             const std::size_t received = session.tuner().receive(buffer.data(), buffer.size(), &stop_requested);
             if (received == 0) {
                 break;
             }
-            packets_.publish({buffer.front().b, received * ts::PKT_SIZE});
+            const std::span<const std::uint8_t> read(buffer.front().b, received * ts::PKT_SIZE);
+            guide.read(read);
+            packets_.publish(read);
         }
         packets_.close();
     });
