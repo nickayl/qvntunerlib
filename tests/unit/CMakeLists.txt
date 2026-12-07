@@ -1,0 +1,12 @@
+find_package(Catch2 3.16 CONFIG REQUIRED)
+
+add_executable(qvn_unit_tests
+    frequency_tests.cpp
+    lcn_tests.cpp
+    multiplex_tests.cpp
+    plp_tests.cpp)
+target_link_libraries(qvn_unit_tests PRIVATE qvn::domain Catch2::Catch2WithMain)
+qvn_target_warnings(qvn_unit_tests)
+
+include(Catch)
+catch_discover_tests(qvn_unit_tests PROPERTIES TIMEOUT 90)
