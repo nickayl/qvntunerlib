@@ -2,12 +2,11 @@
 
 | Point | Contract |
 |---|---|
-| State | Parked for F4; no backend or catalogue registration is built. |
-| Wire | SES SAT>IP SETUP returns `com.ses.streamID`; PLAY and TEARDOWN address `/stream=<id>`. |
-| Dependency | LIVE555 2026.09.23 ignores `com.ses.streamID` in its private RTSP response parser; its public client API cannot recover the stream ID. |
-| Option: upstream hook | Request a protected response-header hook in LIVE555. Retains the library's RTSP, RTP and RTCP implementation; depends on upstream acceptance and LGPL distribution review. |
-| Option: own RTSP control | Implement the SAT>IP control session and use a library for RTP/RTCP. Takes on framing, timeouts, session lifetime, status, transport negotiation and security maintenance. |
-| Proof required | Scripted SETUP/PLAY/TEARDOWN, refusal and disconnect; a physical SAT>IP server and representative DVB carriers. No hardware proof available. |
+| Dependency | Unmodified LIVE555 2026.11.27, official static vcpkg port; absent package leaves a named not-built backend. |
+| Wire | SES SETUP returns com.ses.streamID; LIVE555 RTSPClient.cpp:1888 rewrites the base URL. PLAY and TEARDOWN use the returned stream ID. |
+| Carrier query | Partial SES 1.2.2 §3.5.11: exact known fields, DVB-S fixed QPSK/0.35/off, no invented modulation/FEC/roll-off/pilots. Full satellite and terrestrial tuning descriptors remain a domain step. A server refusal is named. |
+| Media | One explicit server, one conservative local tuner; RTP unicast MP2T, SES1 RTCP signal announcements, no receiver reports, bounded setup/play/lock/teardown and OPTIONS keepalive. |
+| Proof | Loopback RTSP/RTP/RTCP peer only; no physical server or cross-server tuning proof. |
 
-Specification: [SAT>IP v1.2.2](https://www.vdr-portal.de/index.php?attachment%2F49142-satip-specification-version-1-2-2-pdf%2F=).
-Source archive: [LIVE555 2026.09.23](https://src.rrz.uni-hamburg.de/files/src/live555/live.2026.09.23.tar.gz), SHA-256 `22da8a0e12219f049051052317ff3774eaae888e6f94fd7be746bc236ad0d7eb`.
+Specification: [SES SAT>IP 1.2.2](https://www.vdr-portal.de/index.php?attachment%2F49142-satip-specification-version-1-2-2-pdf%2F=), §§3.5.11 and 3.5.15.
+Source archive: [LIVE555 2026.11.27](https://src.rrz.uni-hamburg.de/files/src/live555/live.2026.11.27.tar.gz), SHA-512 `e347f3170560652d3ed155eaa35e671f4a9f0b68043f366cb87d7a8876175f001a1015a785d22dd8906f0d77257b97314452ff86c478cf75239ad2c11cd25864` (matches the pinned vcpkg port); build from the pinned manifest and the standard CMake presets to relink.

@@ -7,14 +7,19 @@
     "nlohmann-json",
     "spdlog"
   ],
-  "default-features": ["telemetry"],
+  "default-features": ["telemetry", "satip"],
   "features": {
+    "satip": {
+      "description": "SAT>IP RTSP reception",
+      "dependencies": ["live555"]
+    },
     "telemetry": {
       "description": "Sentry transport only; no crash backend",
       "dependencies": [{"name": "sentry-native", "default-features": false, "features": ["transport"]}]
     }
   },
   "overrides": [
+    {"name": "live555", "version": "2026-11-27"},
     {"name": "sentry-native", "version": "0.17.7"},
     {"name": "libunwind", "version": "1.8.3#3"}
   ]
