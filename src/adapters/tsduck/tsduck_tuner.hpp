@@ -6,6 +6,8 @@
 
 #include "application/tuner.hpp"
 
+namespace ts { class TSScanner; }
+
 namespace qvn::adapters {
 
 class TsduckSession;
@@ -42,6 +44,7 @@ public:
 
 private:
     std::unique_ptr<TsduckSession> session_;
+    std::unique_ptr<ts::TSScanner> scanned_;
     std::shared_ptr<const domain::Multiplex> actual_;
     std::vector<std::shared_ptr<const domain::Multiplex>> discoveries_;
 };

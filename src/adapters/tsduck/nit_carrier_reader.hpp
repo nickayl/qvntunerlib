@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -8,7 +9,7 @@
 #include "domain/multiplex.hpp"
 #include "tsTransportStreamId.h"
 
-namespace ts { class DuckContext; class NIT; class TSScanner; }
+namespace ts { class DuckContext; class NIT; class TSScanner; class Tuner; }
 
 namespace qvn::adapters {
 
@@ -38,6 +39,10 @@ public:
     /// @brief Reads the NIT and actual SDT identity collected by one table scanner.
     [[nodiscard]] NitCarriers read(ts::DuckContext& duck, const ts::TSScanner& scanner,
         const domain::Multiplex& current) const;
+
+    /// @brief Reads NIT/SDT from an already-running stream without changing its lifecycle.
+    [[nodiscard]] NitCarriers read_live(ts::DuckContext& duck, ts::Tuner& tuner,
+        const domain::Multiplex& current, std::chrono::milliseconds timeout) const;
 };
 
 /// @brief Verifies a requested pipe against the announced actual transport.

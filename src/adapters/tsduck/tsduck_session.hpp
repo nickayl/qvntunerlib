@@ -55,11 +55,8 @@ public:
     /// @brief Confirms a selected DVB-T2 pipe before reception and restarts on success.
     [[nodiscard]] std::expected<void, application::TunerError> verify_reception(const domain::Multiplex& multiplex);
 
-    /// @brief Reads tables through TSDuck, which owns the scanner start/stop cycle.
-    [[nodiscard]] std::expected<std::unique_ptr<ts::TSScanner>, application::TunerError> scan_tables();
-
-    /// @brief Starts reception again after a table scan.
-    [[nodiscard]] std::expected<void, application::TunerError> restart_reception();
+    /// @brief Tunes and reads the tables with one scanner-owned start and stop.
+    [[nodiscard]] std::expected<std::unique_ptr<ts::TSScanner>, application::TunerError> scan(const domain::Multiplex& multiplex);
 
     /// @brief Reads calibrated platform signal information, if available.
     [[nodiscard]] std::optional<application::SignalReading> read_signal();
@@ -77,6 +74,8 @@ public:
 
 private:
     class State;
+
+    [[nodiscard]] std::expected<void, application::TunerError> tune_carrier(const domain::Multiplex& multiplex);
 
     std::unique_ptr<State> state_;
 };

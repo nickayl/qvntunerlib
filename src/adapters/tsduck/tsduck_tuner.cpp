@@ -24,22 +24,20 @@ std::expected<void, TunerError> TsduckTuner::tune(const domain::Multiplex& multi
 {
     actual_.reset();
     discoveries_.clear();
-    const auto locked = session_->tune(multiplex);
-    if (locked) {
-        CarrierWireWriter writer;
-        actual_ = carrier_from_wire(multiplex.accept(writer));
-    }
-    return locked;
+    scanned_.reset();
+    auto scanned = session_->scan(multiplex);
+    if (!scanned) { return std::unexpected(scanned.error()); }
+    scanned_ = std::move(*scanned);
+    CarrierWireWriter writer;
+    actual_ = carrier_from_wire(multiplex.accept(writer));
+    return {};
 }
 
 std::expected<std::vector<application::ScannedService>, TunerError> TsduckTuner::read_services()
 {
-    if (!actual_) { return std::unexpected(TunerError::failed); }
+    if (!actual_ || !scanned_) { return std::unexpected(TunerError::failed); }
     discoveries_.clear();
-    session_->clear_failure();
-    const auto scanned = session_->scan_tables();
-    if (!scanned) { return std::unexpected(scanned.error()); }
-    const auto& scanner = **scanned;
+    const auto& scanner = *scanned_;
     CarrierWireWriter writer;
     auto wire = actual_->accept(writer);
     ts::ModulationArgs observed;

@@ -2,6 +2,7 @@
 #include "adapters/tsduck/tsduck_failure.hpp"
 #include "adapters/tsduck/tsduck_carrier_wire.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
+#include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
 #include "application/multiplex_key.hpp"
 
@@ -56,7 +57,7 @@ void announce(ts::DuckContext& duck, ts::NIT& nit, uint16_t stream, uint8_t pipe
 
 class EmulatedTuner final {
 public:
-    explicit EmulatedTuner(bool multiple)
+    explicit EmulatedTuner(bool multiple, bool nonstandard_nit = false)
         : base_(std::filesystem::temp_directory_path() /
             ("qvn-t2-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))),
           xml_(base_), recording_(base_)
@@ -64,7 +65,7 @@ public:
         xml_ += ".xml";
         recording_ += ".ts";
         ts::DuckContext duck;
-        ts::PAT pat(1, true, 10, 0x10);
+        ts::PAT pat(1, true, 10, nonstandard_nit ? 0x20 : 0x10);
         pat.pmts[1] = 0x100;
         ts::SDT sdt(true, 1, true, 10, 1);
         sdt.services[1].descs.add(duck, ts::ServiceDescriptor(1, u"QVN", u"Test service"));
@@ -75,7 +76,14 @@ public:
             std::ofstream file(recording_, std::ios::binary);
             append(file, duck, pat, 0);
             append(file, duck, sdt, 0x11);
-            append(file, duck, nit, 0x10);
+            if (nonstandard_nit) {
+                ts::NIT wrong(true, 1, true, 1);
+                announce(duck, wrong, 10, 1, 546000000);
+                append(file, duck, wrong, 0x10);
+                append(file, duck, nit, 0x20);
+            } else {
+                append(file, duck, nit, 0x10);
+            }
             for (int at = 0; at < 100; ++at) { file.write(reinterpret_cast<const char*>(ts::NullPacket.b), ts::PKT_SIZE); }
             REQUIRE(file.good());
         }
@@ -227,4 +235,49 @@ TEST_CASE("A locator rejecting the requested pipe is distinct from a busy or mis
     CHECK(adapters::tuner_error_from_report("cannot start DirectShow graph") == application::TunerError::busy);
     CHECK(adapters::tuner_error_from_report("no such device") == application::TunerError::gone);
     CHECK(adapters::tuner_error_from_report("unclassified") == application::TunerError::failed);
+}
+
+TEST_CASE("The strict emulator starts once per scan and repeated service reads use its retained tables", "[tsduck][nit][lifecycle]")
+{
+    const EmulatedTuner emulation(false);
+    adapters::TsduckTuner tuner(emulation.name(), 500ms, adapters::TsduckPlatform::instance());
+    REQUIRE(tuner.tune(requested));
+    const auto first = tuner.read_services();
+    const auto second = tuner.read_services();
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(first->size() == second->size());
+    REQUIRE_FALSE(first->empty());
+    CHECK(first->front().name == second->front().name);
+    CHECK(first->front().service == second->front().service);
+}
+
+TEST_CASE("Live selected-pipe verification reads the running emulator without restarting it", "[tsduck][nit][lifecycle]")
+{
+    const EmulatedTuner emulation(false);
+    adapters::StreamOutput output{
+        [](std::span<const std::uint8_t>) {},
+        [](application::GuideEvent) {},
+        [](const application::SignalReading&) {},
+        [] {}
+    };
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), adapters::TsduckPlatform::instance());
+    const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
+    const domain::TerrestrialMultiplex ignored(requested.frequency(), 8000000, domain::Plp::from(1).value());
+    REQUIRE(stream.start(honoured));
+    stream.stop();
+    const auto wrong = stream.start(ignored);
+    REQUIRE_FALSE(wrong);
+    CHECK(wrong.error() == application::TunerError::plp_unsupported);
+}
+
+TEST_CASE("Live verification uses the NIT PID named by the PAT, not a misleading default PID", "[tsduck][nit][lifecycle]")
+{
+    const EmulatedTuner emulation(false, true);
+    adapters::StreamOutput output{[](std::span<const std::uint8_t>) {}, [](application::GuideEvent) {},
+        [](const application::SignalReading&) {}, [] {}};
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), adapters::TsduckPlatform::instance());
+    const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
+    REQUIRE(stream.start(honoured));
+    stream.stop();
 }

@@ -145,13 +145,17 @@ TsduckSession::~TsduckSession()
     }
 }
 
-std::expected<void, TunerError> TsduckSession::tune(const domain::Multiplex& multiplex)
+std::expected<void, TunerError> TsduckSession::tune_carrier(const domain::Multiplex& multiplex)
 {
     State& state = *state_;
     state.report.clear();
-    ts::ModulationArgs args = Modulation().of(multiplex);
     if (state.started) {
-        state.tuner.stop(true);
+        if (!state.tuner.stop(true)) {
+            const auto refused = state.report.reason();
+            state.tuner.close(true);
+            state.started = false;
+            return std::unexpected(refused);
+        }
         state.started = false;
     }
     if (!state.tuner.isOpen() && !state.tuner.open(ts::UString::FromUTF8(state.device), false)) {
@@ -161,15 +165,45 @@ std::expected<void, TunerError> TsduckSession::tune(const domain::Multiplex& mul
     state.extension = state.platform.signal_extension(state.tuner);
     state.tuner.setSignalTimeout(state.lock_wait);
     state.tuner.setSignalTimeoutSilent(false);
-    if (!state.tuner.tune(args) || !state.tuner.start()) {
-        const TunerError reason = state.report.reason();
-        // A graph that did not start is left closed, or the next start fails too.
+    ts::ModulationArgs args = Modulation().of(multiplex);
+    if (!state.tuner.tune(args)) {
+        const auto error = state.report.reason();
+        state.tuner.close(true);
+        return std::unexpected(error);
+    }
+    return {};
+}
+
+std::expected<void, TunerError> TsduckSession::tune(const domain::Multiplex& multiplex)
+{
+    if (const auto tuned = tune_carrier(multiplex); !tuned) { return tuned; }
+    auto& state = *state_;
+    if (!state.tuner.start()) {
+        const auto reason = state.report.reason();
         state.tuner.close(true);
         return std::unexpected(reason);
     }
-
     state.started = true;
     return {};
+}
+
+std::expected<std::unique_ptr<ts::TSScanner>, TunerError> TsduckSession::scan(const domain::Multiplex& multiplex)
+{
+    if (const auto tuned = tune_carrier(multiplex); !tuned) { return std::unexpected(tuned.error()); }
+    auto& state = *state_;
+    if (!state.tuner.setReceiveTimeout(state.lock_wait)) {
+        state.tuner.close(true);
+        return std::unexpected(TunerError::failed);
+    }
+    auto scanner = std::make_unique<ts::TSScanner>(state.duck, state.tuner, state.lock_wait);
+    std::shared_ptr<ts::PAT> pat;
+    scanner->getPAT(pat);
+    if (!pat) {
+        const auto reason = state.report.last().empty() ? TunerError::no_signal : state.report.reason();
+        state.tuner.close(true);
+        return std::unexpected(reason);
+    }
+    return scanner;
 }
 
 ts::Tuner& TsduckSession::tuner() noexcept
@@ -192,31 +226,10 @@ std::expected<void, TunerError> TsduckSession::verify_reception(const domain::Mu
     CarrierWireWriter writer;
     const auto wire = multiplex.accept(writer);
     if (wire.delivery != QVN_TD_TERRESTRIAL || wire.plp == -1) { return {}; }
-    const auto scan = scan_tables();
-    if (!scan) { return std::unexpected(scan.error()); }
-    const auto announced = NitCarrierReader().read(state_->duck, **scan, multiplex);
-    const auto verified = verify_pipe(domain::Plp::from(wire.plp).value(), announced, state_->platform.requires_pipe_confirmation());
-    if (!verified) { return verified; }
-    return restart_reception();
-}
-std::expected<std::unique_ptr<ts::TSScanner>, TunerError> TsduckSession::scan_tables()
-{
-    auto& state = *state_;
-    if (state.started) {
-        if (!state.tuner.stop(true)) { return std::unexpected(state.report.reason()); }
-        state.started = false;
-    }
-    return std::make_unique<ts::TSScanner>(state.duck, state.tuner, state.lock_wait);
+    const auto announced = NitCarrierReader().read_live(state_->duck, state_->tuner, multiplex, state_->lock_wait);
+    return verify_pipe(domain::Plp::from(wire.plp).value(), announced, state_->platform.requires_pipe_confirmation());
 }
 
-std::expected<void, TunerError> TsduckSession::restart_reception()
-{
-    auto& state = *state_;
-    state.report.clear();
-    if (!state.tuner.start()) { return std::unexpected(state.report.reason()); }
-    state.started = true;
-    return {};
-}
 std::optional<application::SignalReading> TsduckSession::read_signal()
 {
     return state_->extension ? state_->extension->measure() : std::nullopt;

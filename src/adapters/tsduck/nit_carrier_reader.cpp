@@ -1,5 +1,6 @@
 #include "adapters/tsduck/nit_carrier_reader.hpp"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <set>
@@ -11,6 +12,12 @@
 #include "tsNIT.h"
 #include "tsT2DeliverySystemDescriptor.h"
 #include "tsTSScanner.h"
+#include "tsSectionDemux.h"
+#include "tsBinaryTable.h"
+#include "tsPAT.h"
+#include "tsSDT.h"
+#include "tsTSPacket.h"
+#include "tsTuner.h"
 
 namespace qvn::adapters {
 namespace {
@@ -50,6 +57,60 @@ Carrier described_carrier(const ts::ModulationArgs& args)
     return {};
 }
 
+class LiveNetworkTables final : private ts::TableHandlerInterface {
+public:
+    explicit LiveNetworkTables(ts::DuckContext& duck) : duck_(duck), demux_(duck, this)
+    {
+        demux_.addPID(ts::PID_PAT);
+        demux_.addPID(ts::PID_NIT);
+        demux_.addPID(ts::PID_SDT);
+    }
+
+    void feed(const ts::TSPacket& packet) { demux_.feedPacket(packet); }
+    [[nodiscard]] bool complete() const noexcept { return pat_seen_ && nit && sdt; }
+    std::unique_ptr<ts::NIT> nit;
+    std::unique_ptr<ts::SDT> sdt;
+
+private:
+    void handleTable(ts::SectionDemux&, const ts::BinaryTable& table) override
+    {
+        if (table.tableId() == ts::TID_PAT) {
+            const ts::PAT pat(duck_, table);
+            if (pat.isValid()) {
+                pat_seen_ = true;
+                if (pat.nit_pid != ts::PID_NULL && pat.nit_pid != nit_pid_) {
+                    demux_.removePID(nit_pid_);
+                    nit_pid_ = pat.nit_pid;
+                    demux_.addPID(nit_pid_);
+                    nit.reset();
+                }
+            }
+        } else if (table.tableId() == ts::TID_NIT_ACT) {
+            auto read = std::make_unique<ts::NIT>(duck_, table);
+            if (read->isValid()) { nit = std::move(read); }
+        } else if (table.tableId() == ts::TID_SDT_ACT) {
+            auto read = std::make_unique<ts::SDT>(duck_, table);
+            if (read->isValid()) { sdt = std::move(read); }
+        }
+    }
+
+    ts::DuckContext& duck_;
+    ts::SectionDemux demux_;
+    ts::PID nit_pid_ = ts::PID_NIT;
+    bool pat_seen_ = false;
+};
+
+class ReceiveTimeoutScope final {
+public:
+    ReceiveTimeoutScope(ts::Tuner& tuner, std::chrono::milliseconds wait)
+        : tuner_(tuner), previous_(tuner.receiveTimeout()), installed_(tuner.setReceiveTimeout(wait)) {}
+    ~ReceiveTimeoutScope() { if (installed_) { tuner_.setReceiveTimeout(previous_); } }
+    [[nodiscard]] bool installed() const noexcept { return installed_; }
+private:
+    ts::Tuner& tuner_;
+    std::chrono::milliseconds previous_;
+    bool installed_;
+};
 using PipeGroup = std::tuple<std::uint64_t, std::uint32_t, std::uint16_t>;
 
 } // namespace
@@ -144,6 +205,24 @@ NitCarriers NitCarrierReader::read(ts::DuckContext& duck, const ts::TSScanner& s
     return read(duck, *nit, current, id);
 }
 
+NitCarriers NitCarrierReader::read_live(ts::DuckContext& duck, ts::Tuner& tuner, const domain::Multiplex& current,
+    std::chrono::milliseconds timeout) const
+{
+    const ReceiveTimeoutScope receiving(tuner, std::min(timeout, std::chrono::milliseconds(500)));
+    if (!receiving.installed()) { return {}; }
+    LiveNetworkTables tables(duck);
+    std::vector<ts::TSPacket> buffer(512);
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!tables.complete() && std::chrono::steady_clock::now() < deadline) {
+        const auto count = tuner.receive(buffer.data(), buffer.size(), nullptr);
+        if (count == 0) { break; }
+        for (std::size_t at = 0; at < count && !tables.complete(); ++at) {
+            tables.feed(buffer[at]);
+        }
+    }
+    if (!tables.complete()) { return {}; }
+    return read(duck, *tables.nit, current, ts::TransportStreamId(tables.sdt->ts_id, tables.sdt->onetw_id));
+}
 std::expected<void, application::TunerError> verify_pipe(std::optional<domain::Plp> selected,
     const NitCarriers& announced, bool require_confirmation)
 {
