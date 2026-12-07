@@ -130,12 +130,12 @@ if ($WrongBridge) {
     try {
         $bad = Start-Child @('--child', "$PID", '--emulate', (Join-Path $Work 'fixture.ts')) (Join-Path $Work 'missing-bridge.out') (Join-Path $Work 'missing-bridge.err')
         Wait-Child $bad 1
-        if ((Get-Content -Raw (Join-Path $Work 'missing-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: unavailable, expected 1') { throw 'Missing bridge refusal did not identify its ABI' }
+        if ((Get-Content -Raw (Join-Path $Work 'missing-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: unavailable, expected 2') { throw 'Missing bridge refusal did not identify its ABI' }
         if ((Get-Item (Join-Path $Work 'missing-bridge.out')).Length -ne 0) { throw 'Missing bridge emitted ready' }
         Copy-Item -LiteralPath $WrongBridge -Destination (Join-Path $isolated 'qvn_tsduck_bridge.dll')
         $bad = Start-Child @('--child', "$PID", '--emulate', (Join-Path $Work 'fixture.ts')) (Join-Path $Work 'wrong-bridge.out') (Join-Path $Work 'wrong-bridge.err')
         Wait-Child $bad 1
-        if ((Get-Content -Raw (Join-Path $Work 'wrong-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: found 99, expected 1') { throw 'Wrong bridge refusal did not identify both versions' }
+        if ((Get-Content -Raw (Join-Path $Work 'wrong-bridge.err')) -notmatch 'qvn_tsduck_bridge\.dll: found 99, expected 2') { throw 'Wrong bridge refusal did not identify both versions' }
         if ((Get-Item (Join-Path $Work 'wrong-bridge.out')).Length -ne 0) { throw 'Wrong bridge emitted ready' }
         Write-Output 'Independent missing and ABI-99 bridge fixtures exit 1 before readiness.'
     } finally { $Executable = $realExecutable; $env:QVNTUNER_TOKEN = $oldToken }

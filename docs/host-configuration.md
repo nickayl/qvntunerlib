@@ -47,3 +47,9 @@ discovery=false
 - `--lock-wait-ms` bounds tuner lock and scan release wait (1–60000, default 8000).
 - `--data` keeps the complete line-up in `lineup.json` (version 1, maximum 16 MiB and 10000 services). Carrier mappings include delivery, frequency, generation, PLP, bandwidth, polarisation and symbol rate as applicable. A complete nonempty scan replaces the snapshot atomically; an empty, interrupted or refused scan retains the previous one.
 - A missing snapshot means an empty line-up. Malformed, oversized and unsupported snapshots are ignored with a Warning and kept as `lineup.json.rejected` (a numbered suffix preserves earlier rejected files). An unfinished sibling temporary file is never loaded. Storage refusal does not stop serving or replace an older complete file.
+
+## Logging
+
+- stderr receives all configured levels; `--verbose` enables trace/debug. stdout in child mode is reserved for readiness.
+- Each source file/line and severity admits five messages per monotonic minute; unlocated logs share the logger/severity allowance. At most 4096 source sites are tracked; further sites share an overflow allowance. Clock changes do not renew a live allowance.
+- A message is one line and at most 8192 payload bytes. `--data` rotates `qvntuner.log` at 5 MiB, keeping three archives plus the current file. A refused data log leaves stderr available.

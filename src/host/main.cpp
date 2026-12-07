@@ -32,6 +32,7 @@
 #include "host/file_lineup_persistence.hpp"
 #include "host/host_lifecycles.hpp"
 #include "host/logger_telemetry.hpp"
+#include "host/repeat_log_sink.hpp"
 #include "host/host_options.hpp"
 #include "host/service_management.hpp"
 #include "host/stop_deadline.hpp"
@@ -65,13 +66,13 @@ InitialScanResult scan(const application::TunerBackend& backend, std::vector<app
     const application::ScanUseCase use_case(numbering, [] { std::this_thread::sleep_for(busy_wait); });
     application::ScanCheckpoint checkpoint;
     const application::ScanReport report = use_case.scan_groups(*tuner, groups, checkpoint, [&log](const application::ScanProgress& step) {
-        log.info("Scanned {} of {} carriers, {} services so far.", step.asked, step.total, step.services);
+        SPDLOG_LOGGER_INFO(&log, "Scanned {} of {} carriers, {} services so far.", step.asked, step.total, step.services);
     }, [&lifecycle] { return lifecycle.stop_requested(); });
     for (const application::SkippedCarrier& skipped : report.skipped) {
-        log.warn("Carrier {} Hz gave nothing: {}.", skipped.multiplex.frequency.hertz(), application::code_of(skipped.reason));
+        SPDLOG_LOGGER_WARN(&log, "Carrier {} Hz gave nothing: {}.", skipped.multiplex.frequency.hertz(), application::code_of(skipped.reason));
     }
     if (report.interrupted) {
-        log.error("The tuner left during the scan.");
+        SPDLOG_LOGGER_ERROR(&log, "The tuner left during the scan.");
     }
     return {application::LineupAssembler().assemble(report, checkpoint.locked_carriers), report.interrupted};
 }
@@ -100,7 +101,7 @@ void listen_for_guide(const host::HostOptions& options, const application::Lineu
         application::PacketFanOut unread(viewer_backlog_bytes);
         const auto stream = reception.stream(0, unread);
         if (const auto started = stream->start(*carrier); !started) {
-            log.warn("The guide of a carrier was not read: {}.", application::code_of(started.error()));
+            SPDLOG_LOGGER_WARN(&log, "The guide of a carrier was not read: {}.", application::code_of(started.error()));
             continue;
         }
         const auto until = std::chrono::steady_clock::now() + options.guide_listen;
@@ -108,7 +109,7 @@ void listen_for_guide(const host::HostOptions& options, const application::Lineu
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
         stream->stop();
-        log.info("The guide holds {} events.", events.size());
+        SPDLOG_LOGGER_INFO(&log, "The guide holds {} events.", events.size());
     }
 }
 
@@ -118,7 +119,7 @@ std::string token_from_environment(spdlog::logger& log)
     const char* const value = std::getenv("QVNTUNER_TOKEN");
     const std::string token = value == nullptr ? std::string() : std::string(value);
     if (!token.empty() && token.size() < shortest_token) {
-        log.warn("QVNTUNER_TOKEN is shorter than {} characters and is not used.", shortest_token);
+        SPDLOG_LOGGER_WARN(&log, "QVNTUNER_TOKEN is shorter than {} characters and is not used.", shortest_token);
         return {};
     }
     return token;
@@ -144,31 +145,32 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
             }
         }
     }
-    const auto log = std::make_shared<spdlog::logger>("qvntuner", sinks.begin(), sinks.end());
+    const auto capped = std::make_shared<host::RepeatLogSink>(std::move(sinks));
+    const auto log = std::make_shared<spdlog::logger>("qvntuner", capped);
     log->set_level(options->verbose ? spdlog::level::trace : spdlog::level::info);
     log->flush_on(spdlog::level::info);
     spdlog::set_default_logger(log);
     if (data_log_failed) {
-        log->warn("Data log unavailable; continuing on stderr.");
+        SPDLOG_LOGGER_WARN(log, "Data log unavailable; continuing on stderr.");
     }
     const std::string token = token_from_environment(*log);
     if (child && token.empty()) {
-        log->error("Child mode requires QVNTUNER_TOKEN.");
+        SPDLOG_LOGGER_ERROR(log, "Child mode requires QVNTUNER_TOKEN.");
         return 2;
     }
 
     host::BackendCatalogue catalogue;
     const auto composed = host::BuiltInBackends().add_to(catalogue);
     if (!composed) {
-        log->error("{}", composed.error());
+        SPDLOG_LOGGER_ERROR(log, "{}", composed.error());
         return 1;
     }
     if (!*composed) {
-        log->info("This build holds no multiplex decoder.");
+        SPDLOG_LOGGER_INFO(log, "This build holds no multiplex decoder.");
     }
     const auto made = catalogue.make(options->backend, application::BackendRequest{options->device, options->lock_wait});
     if (!made) {
-        log->error("{}", made.error());
+        SPDLOG_LOGGER_ERROR(log, "{}", made.error());
         return 2;
     }
     const application::TunerBackend& backend = **made;
@@ -200,10 +202,10 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     }
     const std::size_t channels = lineup.services().size();
     if (channels == 0 && !service && !child) {
-        log->error("The scan found no channel: nothing to serve.");
+        SPDLOG_LOGGER_ERROR(log, "The scan found no channel: nothing to serve.");
         return 1;
     }
-    log->info("The line-up holds {} channels.", channels);
+    SPDLOG_LOGGER_INFO(log, "The line-up holds {} channels.", channels);
 
     application::MultiplexSharing sharing(backend.tuners(), options->lock_wait);
     application::GuideStore events(most_guide_events);
@@ -226,32 +228,32 @@ int serve(const host::HostOptions& settings, application::HostLifecycle& lifecyc
     delivery::NativeApiFrontend api(guide, lineup, scans, streams, token, signal, *inventory, log);
     const auto api_port = api.start(options->listen, options->api_port);
     if (!api_port) {
-        log->error("The guide could not be served: {}.", delivery::code_of(api_port.error()));
+        SPDLOG_LOGGER_ERROR(log, "The guide could not be served: {}.", delivery::code_of(api_port.error()));
         return 1;
     }
     delivery::HdHomeRunFrontend frontend(
         delivery::DeviceIdentity{std::format("{:08X}", options->device_id), options->name, "", backend.tuners()}, lineup, streams, streams, log);
     const auto port = frontend.start(options->listen, options->port);
     if (!port) {
-        log->error("The device could not be served: {}.", delivery::code_of(port.error()));
+        SPDLOG_LOGGER_ERROR(log, "The device could not be served: {}.", delivery::code_of(port.error()));
         return 1;
     }
 
     delivery::HdHomeRunDiscoveryResponder discovery(delivery::HdHomeRunDiscovery(options->device_id, static_cast<std::uint8_t>(backend.tuners())), *port, log);
     if (options->discovery && !discovery.start("0.0.0.0", delivery::HdHomeRunDiscovery::port)) {
-        log->warn("Discovery is off: clients add the device by its address.");
+        SPDLOG_LOGGER_WARN(log, "Discovery is off: clients add the device by its address.");
     }
 
     lifecycle.ready(application::ReadyNotice{delivery::NativeApiFrontend::version, *port, *api_port});
     if (service && !lifecycle.stop_requested()) {
         if (const auto started = scans.start(); !started) {
-            log->warn("The service could not start its initial scan.");
+            SPDLOG_LOGGER_WARN(log, "The service could not start its initial scan.");
         }
     }
     while (!lifecycle.stop_requested()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
-    log->info("Stopping.");
+    SPDLOG_LOGGER_INFO(log, "Stopping.");
     return 0;
 }
 
