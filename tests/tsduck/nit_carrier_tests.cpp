@@ -1,6 +1,6 @@
 #include "adapters/tsduck/nit_carrier_reader.hpp"
 #include "adapters/tsduck/tsduck_failure.hpp"
-#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/native_carrier_wire.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
@@ -67,9 +67,9 @@ namespace {
 struct TestPlatform {
 #if defined(_WIN32)
     adapters::BdaVendorExtensions registry;
-    std::unique_ptr<adapters::TsduckPlatform> value = adapters::TsduckPlatform::create(registry);
+    std::shared_ptr<const adapters::TsduckPlatform> value = adapters::TsduckPlatform::create(registry);
 #else
-    std::unique_ptr<adapters::TsduckPlatform> value = adapters::TsduckPlatform::create();
+    std::shared_ptr<const adapters::TsduckPlatform> value = adapters::TsduckPlatform::create();
 #endif
 };
 
@@ -204,7 +204,7 @@ TEST_CASE("A single T2 pipe locks without selection on the tuner emulator; multi
     for (const bool multiple : {false, true}) {
         const EmulatedTuner emulation(multiple);
         TestPlatform platform;
-        adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
+        adapters::TsduckTuner tuner(emulation.name(), 500ms, platform.value);
         const auto lock = tuner.tune(requested);
         INFO(tuner.last_failure());
         REQUIRE(lock);
@@ -263,7 +263,7 @@ TEST_CASE("The tuner emulator that ignores a selected pipe cannot return the wro
 {
     const EmulatedTuner emulation(false);
     TestPlatform platform;
-    adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
+    adapters::TsduckTuner tuner(emulation.name(), 500ms, platform.value);
     const auto frequency = requested.frequency();
     const domain::TerrestrialMultiplex honoured(frequency, 8000000, domain::Plp::from(0).value());
     const domain::TerrestrialMultiplex ignored(frequency, 8000000, domain::Plp::from(1).value());
@@ -287,7 +287,7 @@ TEST_CASE("The strict emulator starts once per scan and repeated service reads u
 {
     const EmulatedTuner emulation(false);
     TestPlatform platform;
-    adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
+    adapters::TsduckTuner tuner(emulation.name(), 500ms, platform.value);
     REQUIRE(tuner.tune(requested));
     const auto first = tuner.read_services();
     const auto second = tuner.read_services();
@@ -309,7 +309,7 @@ TEST_CASE("Live selected-pipe verification reads the running emulator without re
         [] {}
     };
     TestPlatform platform;
-    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), *platform.value);
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), platform.value);
     const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
     const domain::TerrestrialMultiplex ignored(requested.frequency(), 8000000, domain::Plp::from(1).value());
     REQUIRE(stream.start(honoured));
@@ -325,7 +325,7 @@ TEST_CASE("Live verification uses the NIT PID named by the PAT, not a misleading
     adapters::StreamOutput output{[](std::span<const std::uint8_t>) {}, [](application::GuideEvent) {},
         [](const application::SignalReading&) {}, [] {}};
     TestPlatform platform;
-    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), *platform.value);
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), platform.value);
     const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
     REQUIRE(stream.start(honoured));
     stream.stop();

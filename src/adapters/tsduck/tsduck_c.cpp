@@ -1,5 +1,6 @@
 #include "adapters/tsduck/tsduck_c.h"
-#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/native_carrier_wire.hpp"
+#include "adapters/native_signal_wire.hpp"
 #include "adapters/bda/bda_vendor_extensions.hpp"
 
 #include <chrono>
@@ -32,7 +33,7 @@ namespace {
 
 struct BridgeComposition {
     adapters::BdaVendorExtensions registry;
-    std::unique_ptr<adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create(registry);
+    std::shared_ptr<const adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create(registry);
 };
 BridgeComposition bridge_composition;
 
@@ -134,17 +135,6 @@ void event_to(const application::GuideEvent& event, void* context, qvn_td_event_
     callback(context, &value);
 }
 
-qvn_td_measure measure_of(const std::optional<application::SignalMeasure>& measure)
-{
-    if (!measure) { return {0, QVN_TD_ABSENT}; }
-    switch (measure->unit) {
-    case application::SignalUnit::counter: return {measure->value, QVN_TD_COUNTER};
-    case application::SignalUnit::percent: return {measure->value, QVN_TD_PERCENT};
-    case application::SignalUnit::millidecibel: return {measure->value, QVN_TD_MILLIDECIBEL};
-    }
-    return {0, QVN_TD_ABSENT};
-}
-
 } // namespace
 
 uint32_t QVN_TD_CALL qvn_td_version(void) { return QVN_TD_ABI_VERSION; }
@@ -175,7 +165,7 @@ qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_
         auto named = text(source);
         std::unique_ptr<application::Tuner> tuner;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { tuner = std::make_unique<adapters::TsFileTuner>(file_path(named)); }
-        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms), *bridge_composition.platform); }
+        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms), bridge_composition.platform); }
         else { return static_cast<qvn_td_tuner*>(nullptr); }
         return new qvn_td_tuner{std::move(tuner)};
     });
@@ -239,7 +229,7 @@ int32_t QVN_TD_CALL qvn_td_inventory(int32_t source_kind, void* context, qvn_td_
 {
     return call([&]() -> int32_t {
         if (!callback || (source_kind != QVN_TD_SOURCE_DEVICE && source_kind != QVN_TD_SOURCE_RECORDING)) { return QVN_TD_FAILED; }
-        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(*bridge_composition.platform).list();
+        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(bridge_composition.platform).list();
         for (const auto& device : listed) {
             std::vector<qvn_td_text> systems;
             for (const auto& system : device.systems) { systems.push_back(text(system)); }
@@ -260,7 +250,7 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
             [=](std::span<const uint8_t> read) { packets(context, read.data(), read.size()); },
             [=](application::GuideEvent event) { event_to(event, context, events); },
             [=](const application::SignalReading& reading) {
-                const qvn_td_signal value{reading.locked ? 1 : 0, measure_of(reading.strength), measure_of(reading.noise_ratio), measure_of(reading.quality)};
+                const qvn_td_signal value = adapters::SignalWire().write(reading);
                 signal(context, &value);
             },
             [=] { end(context); }
@@ -269,7 +259,7 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
         std::unique_ptr<application::MultiplexStream> stream;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { stream = std::make_unique<adapters::TsFileMultiplexStream>(file_path(named), std::move(output)); }
         else if (source_kind == QVN_TD_SOURCE_DEVICE) { stream = std::make_unique<adapters::TsduckMultiplexStream>(std::move(named),
-            std::chrono::milliseconds(wait_ms), std::move(output), *bridge_composition.platform); }
+            std::chrono::milliseconds(wait_ms), std::move(output), bridge_composition.platform); }
         else { return static_cast<qvn_td_stream*>(nullptr); }
         return new qvn_td_stream{std::move(stream)};
     });

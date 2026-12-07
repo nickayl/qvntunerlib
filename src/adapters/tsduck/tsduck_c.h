@@ -1,6 +1,6 @@
 #pragma once
 
-#include <stdint.h>
+#include "../native_bridge_wire.h"
 
 #if defined(_WIN32)
 #define QVN_TD_CALL __cdecl
@@ -23,18 +23,18 @@ extern "C" {
  * The tuner is created, used and destroyed on one thread. Stream stop and destruction may run
  * on a thread different from start after start returns, and join the reading thread.
  * A callback must not call operations on its own handle. */
-enum { QVN_TD_ABI_VERSION = 2 };
-enum { QVN_TD_OK = 0, QVN_TD_BUSY = 1, QVN_TD_NO_SIGNAL = 2, QVN_TD_GONE = 3, QVN_TD_FAILED = 4, QVN_TD_PLP_REQUIRED = 5, QVN_TD_PLP_UNSUPPORTED = 6 };
+enum : int32_t { QVN_TD_ABI_VERSION = 2 };
+enum : int32_t { QVN_TD_OK = 0, QVN_TD_BUSY = 1, QVN_TD_NO_SIGNAL = 2, QVN_TD_GONE = 3, QVN_TD_FAILED = 4, QVN_TD_PLP_REQUIRED = 5, QVN_TD_PLP_UNSUPPORTED = 6 };
 /** @brief Source kinds. */
-enum { QVN_TD_SOURCE_DEVICE = 0, QVN_TD_SOURCE_RECORDING = 1 };
+enum : int32_t { QVN_TD_SOURCE_DEVICE = 0, QVN_TD_SOURCE_RECORDING = 1 };
 /** @brief Satellite polarisation. */
-enum { QVN_TD_HORIZONTAL = 0, QVN_TD_VERTICAL = 1, QVN_TD_LEFT = 2, QVN_TD_RIGHT = 3 };
+enum : int32_t { QVN_TD_HORIZONTAL = QVN_NATIVE_HORIZONTAL, QVN_TD_VERTICAL = QVN_NATIVE_VERTICAL, QVN_TD_LEFT = QVN_NATIVE_LEFT, QVN_TD_RIGHT = QVN_NATIVE_RIGHT };
 /** @brief Notices emitted without any instance identifier. */
-enum { QVN_TD_NOTICE_BDA_UNKNOWN = 1, QVN_TD_NOTICE_BDA_UNCALIBRATED = 2, QVN_TD_NOTICE_BDA_MALFORMED = 3, QVN_TD_NOTICE_QUALITY_AVAILABLE = 4, QVN_TD_NOTICE_QUALITY_UNAVAILABLE = 5 };
+enum : int32_t { QVN_TD_NOTICE_BDA_UNKNOWN = 1, QVN_TD_NOTICE_BDA_UNCALIBRATED = 2, QVN_TD_NOTICE_BDA_MALFORMED = 3, QVN_TD_NOTICE_QUALITY_AVAILABLE = 4, QVN_TD_NOTICE_QUALITY_UNAVAILABLE = 5 };
 /** @brief Delivery identifiers; a PLP of -1 means no selection. */
-enum { QVN_TD_TERRESTRIAL = 1, QVN_TD_CABLE = 2, QVN_TD_SATELLITE = 3, QVN_TD_ATSC = 4 };
+enum : int32_t { QVN_TD_TERRESTRIAL = QVN_NATIVE_TERRESTRIAL, QVN_TD_CABLE = QVN_NATIVE_CABLE, QVN_TD_SATELLITE = QVN_NATIVE_SATELLITE, QVN_TD_ATSC = QVN_NATIVE_ATSC };
 /** @brief Measure units; absent means that the driver supplies no value. */
-enum { QVN_TD_ABSENT = -1, QVN_TD_COUNTER = 0, QVN_TD_PERCENT = 1, QVN_TD_MILLIDECIBEL = 2 };
+enum : int32_t { QVN_TD_ABSENT = QVN_NATIVE_ABSENT, QVN_TD_COUNTER = QVN_NATIVE_COUNTER, QVN_TD_PERCENT = QVN_NATIVE_PERCENT, QVN_TD_MILLIDECIBEL = QVN_NATIVE_MILLIDECIBEL };
 
 typedef struct qvn_td_tuner qvn_td_tuner;
 typedef struct qvn_td_stream qvn_td_stream;
@@ -42,17 +42,17 @@ typedef struct qvn_td_filter qvn_td_filter;
 typedef struct qvn_td_event_reader qvn_td_event_reader;
 
 /** @brief UTF-8 bytes, not necessarily terminated. */
-typedef struct { const char* data; uint64_t size; } qvn_td_text;
+typedef qvn_native_text qvn_td_text;
 /** @brief Carrier parameters; polarisation 0 horizontal, 1 vertical, 2 left, 3 right. */
-typedef struct { uint64_t hz; uint32_t bandwidth, symbol_rate; int32_t delivery, plp, polarisation, second_generation; } qvn_td_carrier;
+typedef qvn_native_carrier qvn_td_carrier;
 /** @brief A service and its optional LCN (-1 when absent). */
 typedef struct { uint16_t network, transport, service; int32_t lcn; qvn_td_text name; } qvn_td_service;
 /** @brief A guide event; starts is Unix seconds, lasts is duration in seconds. */
 typedef struct { uint16_t network, transport, service, event; int64_t starts, lasts; qvn_td_text title, description; } qvn_td_event;
 /** @brief A signed signal value with its unit. */
-typedef struct { int64_t value; int32_t unit; } qvn_td_measure;
+typedef qvn_native_measure qvn_td_measure;
 /** @brief A signal reading; locked is zero or one, quality is distinct from strength and SNR. */
-typedef struct { int32_t locked; qvn_td_measure strength, ratio, quality; } qvn_td_signal;
+typedef qvn_native_signal qvn_td_signal;
 
 /** @brief Callbacks borrow their arguments only, never throw or reenter the DLL. */
 typedef void (QVN_TD_CALL *qvn_td_services_cb)(void*, const qvn_td_service*);

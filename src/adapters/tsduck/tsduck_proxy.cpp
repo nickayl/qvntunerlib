@@ -1,7 +1,8 @@
 #include "adapters/tsduck/tsduck_backend.hpp"
 #include "adapters/tsduck/tsduck_bridge_backend.hpp"
 #include "adapters/tsduck/tsduck_c.h"
-#include "adapters/tsduck/tsduck_carrier_wire.hpp"
+#include "adapters/native_carrier_wire.hpp"
+#include "adapters/native_signal_wire.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -182,17 +183,6 @@ void store_event(GuideStore& store, const qvn_td_event& event)
         std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 }
 
-std::optional<SignalMeasure> measure_of(const qvn_td_measure& measure)
-{
-    switch (measure.unit) {
-    case QVN_TD_COUNTER: return SignalMeasure{measure.value, SignalUnit::counter};
-    case QVN_TD_PERCENT: return SignalMeasure{measure.value, SignalUnit::percent};
-    case QVN_TD_MILLIDECIBEL: return SignalMeasure{measure.value, SignalUnit::millidecibel};
-    case QVN_TD_ABSENT: return std::nullopt;
-    }
-    return std::nullopt;
-}
-
 void QVN_TD_CALL on_carrier(void* context, const qvn_td_carrier* carrier) noexcept
 {
     auto& output = *static_cast<CallbackOutput<std::vector<std::shared_ptr<const domain::Multiplex>>>*>(context);
@@ -364,8 +354,7 @@ private:
     static void QVN_TD_CALL on_signal(void* context, const qvn_td_signal* signal) noexcept
     {
         auto& self = *static_cast<StreamProxy*>(context);
-        self.deliver([&] { self.signal_.publish(self.tuner_, {signal->locked != 0,
-            measure_of(signal->strength), measure_of(signal->ratio), measure_of(signal->quality)}); });
+        self.deliver([&] { self.signal_.publish(self.tuner_, SignalWire().read(*signal)); });
     }
 
     static void QVN_TD_CALL on_end(void* context) noexcept
