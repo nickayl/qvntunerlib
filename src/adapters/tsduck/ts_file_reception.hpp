@@ -26,7 +26,7 @@ public:
     /// @param signal The board the tuner is shown as locked on; it outlives this object.
     /// @param tuner The index the board knows this tuner by.
     TsFileMultiplexStream(std::filesystem::path recording, application::PacketFanOut& packets, application::GuideStore& events,
-        application::SignalBoard& signal, std::size_t tuner);
+        application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<application::StreamDiagnostic> diagnostic = {});
 
     /// @brief Makes a replay with callbacks that receive its output.
     TsFileMultiplexStream(std::filesystem::path recording, StreamOutput output);
@@ -59,7 +59,8 @@ public:
     /// @param recording The transport stream of one multiplex.
     /// @param events The store the events are kept in; it outlives this object.
     /// @param signal The board of the tuners; it outlives this object.
-    TsFileReception(std::filesystem::path recording, application::GuideStore& events, application::SignalBoard& signal);
+    TsFileReception(std::filesystem::path recording, application::GuideStore& events, application::SignalBoard& signal,
+        std::shared_ptr<application::StreamDiagnostic> diagnostic = {});
 
     [[nodiscard]] std::unique_ptr<application::MultiplexStream> stream(std::size_t tuner, application::PacketFanOut& packets) override;
 
@@ -69,6 +70,7 @@ private:
     std::filesystem::path recording_;
     application::GuideStore& events_;
     application::SignalBoard& signal_;
+    std::shared_ptr<application::StreamDiagnostic> diagnostic_;
 };
 
 /// @brief Lists the one tuner a recording stands for.

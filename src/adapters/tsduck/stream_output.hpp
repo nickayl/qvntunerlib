@@ -5,6 +5,7 @@
 #include "application/guide_store.hpp"
 #include "application/packet_fan_out.hpp"
 #include "application/signal_board.hpp"
+#include "application/stream_diagnostic.hpp"
 
 namespace qvn::adapters {
 
@@ -18,11 +19,13 @@ struct StreamOutput {
     std::function<void(const application::SignalReading&)> signal;
     /// @brief Receives notification that the stream ended.
     std::function<void()> end;
+    /// @brief Receives the stream outcome; null when no sink was supplied.
+    std::shared_ptr<application::StreamDiagnostic> diagnostic{};
 };
 
 /// @brief Connects reception callbacks to the application stores.
 [[nodiscard]] inline StreamOutput stream_output(application::PacketFanOut& packets, application::GuideStore& events,
-    application::SignalBoard& signal, std::size_t tuner)
+    application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<application::StreamDiagnostic> diagnostic = {})
 {
     return {
         [&packets](std::span<const std::uint8_t> read) { packets.publish(read); },
@@ -30,7 +33,8 @@ struct StreamOutput {
             events.put(std::move(event), std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
         },
         [&signal, tuner](const application::SignalReading& reading) { signal.publish(tuner, reading); },
-        [&signal, tuner, &packets] { signal.clear(tuner); packets.close(); }
+        [&signal, tuner, &packets] { signal.clear(tuner); packets.close(); },
+        std::move(diagnostic)
     };
 }
 

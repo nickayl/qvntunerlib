@@ -1,6 +1,7 @@
 #include "adapters/tsduck/tsduck_backend.hpp"
 #include "adapters/tsduck/tsduck_bridge_backend.hpp"
 #include "adapters/tsduck/tsduck_c.h"
+#include "adapters/tsduck/tsduck_status.hpp"
 #include "adapters/native_carrier_wire.hpp"
 #include "adapters/native_signal_wire.hpp"
 #include "adapters/native_bridge_library.hpp"
@@ -29,33 +30,48 @@ namespace {
 
 using namespace application;
 
+enum class NoticeMeaning { unknown_device, uncalibrated, malformed, quality_available, quality_unavailable, stream_ended, stream_failed, unknown };
+using WireNotice = decltype(QVN_TD_NOTICE_BDA_UNKNOWN);
+constexpr std::array notice_table{
+    std::pair{QVN_TD_NOTICE_BDA_UNKNOWN, NoticeMeaning::unknown_device},
+    std::pair{QVN_TD_NOTICE_BDA_UNCALIBRATED, NoticeMeaning::uncalibrated},
+    std::pair{QVN_TD_NOTICE_BDA_MALFORMED, NoticeMeaning::malformed},
+    std::pair{QVN_TD_NOTICE_QUALITY_AVAILABLE, NoticeMeaning::quality_available},
+    std::pair{QVN_TD_NOTICE_QUALITY_UNAVAILABLE, NoticeMeaning::quality_unavailable},
+    std::pair{QVN_TD_NOTICE_STREAM_ENDED, NoticeMeaning::stream_ended},
+    std::pair{QVN_TD_NOTICE_STREAM_FAILED, NoticeMeaning::stream_failed},
+};
+std::string stream_failure_detail();
+std::string no_notice_detail() { return {}; }
+struct NoticeLog {
+    NoticeMeaning meaning;
+    spdlog::level::level_enum level;
+    const char* text;
+    std::string (*detail)();
+};
+constexpr std::array notice_logs{
+    NoticeLog{NoticeMeaning::unknown_device, spdlog::level::warn, "BDA model not registered; using generic lock-only signal", &no_notice_detail},
+    NoticeLog{NoticeMeaning::uncalibrated, spdlog::level::debug, "BDA model has no supported calibrated power or SNR interface", &no_notice_detail},
+    NoticeLog{NoticeMeaning::malformed, spdlog::level::debug, "BDA device path contains malformed USB model identifiers", &no_notice_detail},
+    NoticeLog{NoticeMeaning::quality_available, spdlog::level::info, "TSDuck SDK supports a separate signal quality measure", &no_notice_detail},
+    NoticeLog{NoticeMeaning::quality_unavailable, spdlog::level::info, "TSDuck SDK does not expose a separate signal quality measure", &no_notice_detail},
+    NoticeLog{NoticeMeaning::stream_ended, spdlog::level::debug, "TSDuck stream ended.", &no_notice_detail},
+    NoticeLog{NoticeMeaning::stream_failed, spdlog::level::warn, "TSDuck stream failed: ", &stream_failure_detail},
+};
+
 void QVN_TD_CALL on_notice(void*, int32_t notice) noexcept
 {
-    try {
-        const auto logger = spdlog::default_logger();
-        switch (notice) {
-        case QVN_TD_NOTICE_BDA_UNKNOWN:
-            SPDLOG_LOGGER_WARN(logger, "BDA model not registered; using generic lock-only signal");
-            break;
-        case QVN_TD_NOTICE_BDA_UNCALIBRATED:
-            SPDLOG_LOGGER_DEBUG(logger, "BDA model has no supported calibrated power or SNR interface");
-            break;
-        case QVN_TD_NOTICE_QUALITY_AVAILABLE:
-            SPDLOG_LOGGER_INFO(logger, "TSDuck SDK supports a separate signal quality measure");
-            break;
-        case QVN_TD_NOTICE_QUALITY_UNAVAILABLE:
-            SPDLOG_LOGGER_INFO(logger, "TSDuck SDK does not expose a separate signal quality measure");
-            break;
-        case QVN_TD_NOTICE_BDA_MALFORMED:
-            SPDLOG_LOGGER_DEBUG(logger, "BDA device path contains malformed USB model identifiers");
-            break;
-        default: {
-            static std::atomic_flag reported{};
-            if (!reported.test_and_set()) { SPDLOG_LOGGER_WARN(logger, "Unknown TSDuck ABI notice"); }
-            break;
-        }
-        }
-    } catch (...) {}
+    const auto logger = spdlog::default_logger();
+    const auto unknown = [&] {
+        static std::atomic_flag reported{};
+        if (!reported.test_and_set()) { SPDLOG_LOGGER_WARN(logger, "Unknown TSDuck ABI notice"); }
+    };
+    if (notice < QVN_TD_NOTICE_BDA_UNKNOWN || notice > QVN_TD_NOTICE_STREAM_FAILED) { unknown(); return; }
+    const auto meaning = map_status(notice_table, static_cast<WireNotice>(notice), NoticeMeaning::unknown,
+        [&](WireNotice) { unknown(); });
+    const auto found = std::ranges::find(notice_logs, meaning, &NoticeLog::meaning);
+    if (found == notice_logs.end()) { unknown(); return; }
+    logger->log(found->level, "{}{}", found->text, found->detail());
 }
 class Bridge final {
 public:
@@ -113,6 +129,11 @@ Bridge& bridge()
     return api;
 }
 
+std::string stream_failure_detail()
+{
+    return bridge().diagnostic();
+}
+
 qvn_td_text as_text(const std::string& value) { return {value.data(), value.size()}; }
 std::string as_string(qvn_td_text value)
 {
@@ -122,16 +143,10 @@ std::string as_string(qvn_td_text value)
 
 TunerError error_of(int32_t status)
 {
-    switch (status) {
-    case QVN_TD_BUSY: return TunerError::busy;
-    case QVN_TD_NO_SIGNAL: return TunerError::no_signal;
-    case QVN_TD_GONE: return TunerError::gone;
-    case QVN_TD_FAILED:
-    case QVN_TD_INVALID_REQUEST: return TunerError::failed;
-    case QVN_TD_PLP_REQUIRED: return TunerError::plp_required;
-    case QVN_TD_PLP_UNSUPPORTED: return TunerError::plp_unsupported;
-    }
-    return TunerError::failed;
+    return TsduckStatus().read(status, [](int32_t) {
+        static std::atomic_flag reported{};
+        if (!reported.test_and_set()) { SPDLOG_LOGGER_WARN(spdlog::default_logger(), "Unknown TSDuck ABI status"); }
+    });
 }
 
 std::expected<void, TunerError> result_of(int32_t status)

@@ -9,6 +9,7 @@
 #include "adapters/tsduck/tsduck_bridge_backend.hpp"
 #else
 #include "adapters/tsduck/tsduck_platform.hpp"
+#include <spdlog/spdlog.h>
 #endif
 #endif
 #if defined(QVN_HAS_HDHOMERUN)
@@ -25,11 +26,36 @@ namespace qvn::host {
 
 namespace {
 
+#if defined(QVN_HAS_TSDUCK) && !defined(_WIN32)
+/// @brief Reports native stream outcomes through the host logger.
+/// @details The host installs the spdlog error handler before composition.
+class NativeStreamDiagnostic final : public application::StreamDiagnostic {
+public:
+    /// @brief Initializes the diagnostic sink.
+    /// @param logger The host logger.
+    explicit NativeStreamDiagnostic(std::shared_ptr<spdlog::logger> logger) : logger_(std::move(logger)) {}
+    /// @inheritdoc
+    void ended() noexcept override
+    {
+        SPDLOG_LOGGER_DEBUG(logger_, "TSDuck stream ended.");
+    }
+    /// @inheritdoc
+    void failed(application::TunerError reason) noexcept override
+    {
+        SPDLOG_LOGGER_WARN(logger_, "TSDuck stream failed: {}.", application::code_of(reason));
+    }
+private:
+    std::shared_ptr<spdlog::logger> logger_;
+};
+#endif
+
 template <typename Backend>
-void add(BackendCatalogue& catalogue, const char* name, std::shared_ptr<const application::MultiplexDecoding> decoding)
+void add(BackendCatalogue& catalogue, const char* name, std::shared_ptr<const application::MultiplexDecoding> decoding,
+    std::shared_ptr<application::StreamDiagnostic> diagnostic = {})
 {
-    catalogue.add(name, [decoding = std::move(decoding)](application::BackendRequest request) {
+    catalogue.add(name, [decoding = std::move(decoding), diagnostic = std::move(diagnostic)](application::BackendRequest request) {
         request.decoding = decoding;
+        request.stream_diagnostic = diagnostic;
         return std::make_unique<Backend>(std::move(request));
     });
 }
@@ -49,12 +75,18 @@ std::expected<bool, std::string> BuiltInBackends::add_to([[maybe_unused]] Backen
     add<adapters::TsduckBridgeBackend>(catalogue, "tsduck", decoding);
 #else
     auto platform = std::shared_ptr<adapters::TsduckPlatform>(adapters::TsduckPlatform::create());
-    catalogue.add("tsduck", [decoding, platform](application::BackendRequest request) {
+    auto diagnostic = std::make_shared<NativeStreamDiagnostic>(spdlog::default_logger());
+    catalogue.add("tsduck", [decoding, platform, diagnostic](application::BackendRequest request) {
         request.decoding = decoding;
+        request.stream_diagnostic = diagnostic;
         return std::make_unique<adapters::TsduckBackend>(std::move(request), platform);
     });
 #endif
+#if defined(_WIN32)
     add<adapters::TsFileBackend>(catalogue, "recording", decoding);
+#else
+    add<adapters::TsFileBackend>(catalogue, "recording", decoding, diagnostic);
+#endif
 #endif
 #if defined(QVN_HAS_HDHOMERUN)
     add<adapters::HdHomeRunBackend>(catalogue, "hdhomerun", decoding);

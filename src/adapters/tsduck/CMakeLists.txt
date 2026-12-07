@@ -48,8 +48,14 @@ else()
 endif()
 
 add_executable(qvn_tuner_probe tuner_probe.cpp)
-target_link_libraries(qvn_tuner_probe PRIVATE ${_native})
+find_package(spdlog CONFIG REQUIRED)
+target_link_libraries(qvn_tuner_probe PRIVATE ${_native} spdlog::spdlog)
 qvn_target_warnings(qvn_tuner_probe)
+if(WIN32)
+    add_custom_command(TARGET qvn_tuner_probe POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:qvn_tuner_probe>
+            $<TARGET_FILE_DIR:qvn_tuner_probe> COMMAND_EXPAND_LISTS VERBATIM)
+endif()
 
 if(WIN32)
     add_library(qvn_tsduck_bridge SHARED tsduck_c.cpp)

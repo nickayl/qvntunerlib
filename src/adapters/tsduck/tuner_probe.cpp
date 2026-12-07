@@ -1,12 +1,14 @@
 /// @file tuner_probe.cpp
 
 #include <charconv>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <iostream>
 #include <string_view>
 #include <thread>
 #include <vector>
+#include <spdlog/spdlog.h>
 
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
@@ -20,19 +22,35 @@ using namespace qvn;
 
 namespace {
 
+/// @brief Reports probe stream outcomes through the probe logger.
+class ProbeStreamDiagnostic final : public application::StreamDiagnostic {
+public:
+    /// @brief Initializes the probe sink.
+    /// @param logger The probe logger with an error handler.
+    explicit ProbeStreamDiagnostic(std::shared_ptr<spdlog::logger> logger) : logger_(std::move(logger)) {}
+    /// @inheritdoc
+    void ended() noexcept override { SPDLOG_LOGGER_DEBUG(logger_, "Probe stream ended."); }
+    /// @inheritdoc
+    void failed(application::TunerError reason) noexcept override { SPDLOG_LOGGER_WARN(logger_, "Probe stream failed: {}.", application::code_of(reason)); }
+private:
+    std::shared_ptr<spdlog::logger> logger_;
+};
+
 /// @brief Reads a multiplex and reports packet synchronization.
 /// @param device The device name.
 /// @param frequency The carrier frequency.
 /// @param seconds The capture duration.
 /// @param platform The platform shared with the stream.
+/// @param diagnostic The probe diagnostic sink.
 /// @return Zero on success, otherwise a failure code.
-int stream(const char* device, const domain::Frequency frequency, int seconds, std::shared_ptr<const adapters::TsduckPlatform> platform)
+int stream(const char* device, const domain::Frequency frequency, int seconds, std::shared_ptr<const adapters::TsduckPlatform> platform,
+    std::shared_ptr<application::StreamDiagnostic> diagnostic)
 {
     application::PacketFanOut packets(64 * 1024 * 1024);
     const auto reader = packets.subscribe();
     application::GuideStore events(4096);
     application::SignalBoard signal(1);
-    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, platform);
+    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, platform, std::move(diagnostic));
     const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
     if (const auto started = source.start(multiplex); !started) {
         std::cout << "not started: " << application::code_of(started.error()) << '\n';
@@ -73,6 +91,10 @@ int main(int argc, char* argv[])
     auto owned_platform = adapters::TsduckPlatform::create();
 #endif
     std::shared_ptr<const adapters::TsduckPlatform> platform = std::move(owned_platform);
+    const auto logger = spdlog::default_logger();
+    const auto log_failures = std::make_shared<std::atomic_uint64_t>(0);
+    logger->set_error_handler([log_failures](const std::string&) noexcept { log_failures->fetch_add(1, std::memory_order_relaxed); });
+    const auto diagnostic = std::make_shared<ProbeStreamDiagnostic>(logger);
     if (argc == 5 && std::string_view(argv[1]) == "--stream") {
         std::uint64_t hertz = 0;
         int seconds = 0;
@@ -85,7 +107,7 @@ int main(int argc, char* argv[])
             std::cerr << "usage: qvn_tuner_probe --stream <device> <hertz> <seconds 1-600>\n";
             return 2;
         }
-        return stream(argv[2], *frequency, seconds, platform);
+        return stream(argv[2], *frequency, seconds, platform, diagnostic);
     }
 
     if (argc < 3) {

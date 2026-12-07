@@ -4,6 +4,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <spdlog/spdlog.h>
+#include <spdlog/sinks/ostream_sink.h>
 
 using namespace qvn;
 using namespace std::chrono_literals;
@@ -39,6 +42,15 @@ TEST_CASE("A DLL-backed replay publishes whole packets and closes every reader o
 #ifndef QVN_TSDUCK_BRIDGE_AVAILABLE
     SKIP("MSVC TSDuck ABI DLL was not supplied");
 #endif
+    std::ostringstream messages;
+    const auto previous = spdlog::default_logger();
+    struct RestoreLogger {
+        std::shared_ptr<spdlog::logger> previous;
+        ~RestoreLogger() { spdlog::set_default_logger(std::move(previous)); }
+    } restore{previous};
+    const auto logger = std::make_shared<spdlog::logger>("stream-test", std::make_shared<spdlog::sinks::ostream_sink_mt>(messages));
+    logger->set_level(spdlog::level::debug);
+    spdlog::set_default_logger(logger);
     const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto path = std::filesystem::temp_directory_path() / ("qvn-proxy-" + unique + ".ts");
     struct Cleanup {
@@ -72,6 +84,7 @@ TEST_CASE("A DLL-backed replay publishes whole packets and closes every reader o
     REQUIRE(read->size() >= recorded.size());
     CHECK(std::equal(recorded.begin(), recorded.end(), read->begin()));
     stream->stop();
+    CHECK(messages.str().find("TSDuck stream ended.") != std::string::npos);
     CHECK_FALSE(signal.read(0).has_value());
     while (reader->read(100ms)) {}
     const auto ended = reader->read(100ms);

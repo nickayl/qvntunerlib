@@ -21,7 +21,7 @@ using application::TunerError;
 constexpr std::size_t packets_per_read = 512;
 constexpr std::chrono::seconds signal_interval{1};
 
-// Lets a stop request end a receive that waits for packets.
+/// @brief Adapts a stop token to the TSDuck receive abort role.
 class StopRequested final : public ts::AbortInterface {
 public:
     explicit StopRequested(std::stop_token token) : token_(std::move(token)) {}
@@ -35,8 +35,9 @@ private:
 } // namespace
 
 TsduckMultiplexStream::TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform)
-    : TsduckMultiplexStream(std::move(device), lock_wait, stream_output(packets, events, signal, tuner), platform)
+    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform,
+    std::shared_ptr<application::StreamDiagnostic> diagnostic)
+    : TsduckMultiplexStream(std::move(device), lock_wait, stream_output(packets, events, signal, tuner, std::move(diagnostic)), platform)
 {
 }
 
@@ -58,6 +59,7 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
     auto answer = tuned.get_future();
     reading_ = std::jthread([this, &multiplex, tuned = std::move(tuned)](std::stop_token stop) mutable {
         bool announced = false;
+        bool failed = false;
         try {
             TsduckSession session(device_, lock_wait_, *platform_);
             auto locked = session.tune(multiplex);
@@ -65,6 +67,7 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
             tuned.set_value(locked);
             announced = true;
             if (!locked) {
+                if (output_.diagnostic) { output_.diagnostic->failed(locked.error()); }
                 return;
             }
 
@@ -88,12 +91,18 @@ std::expected<void, TunerError> TsduckMultiplexStream::start(const domain::Multi
                 }
             }
         } catch (...) {
+            failed = true;
             if (!announced) {
                 tuned.set_value(std::unexpected(TunerError::failed));
+                if (output_.diagnostic) { output_.diagnostic->failed(TunerError::failed); }
                 return;
             }
         }
-        try { output_.end(); } catch (...) {}
+        try { output_.end(); } catch (...) { failed = true; }
+        if (output_.diagnostic) {
+            if (failed || !stop.stop_requested()) { output_.diagnostic->failed(TunerError::failed); }
+            else { output_.diagnostic->ended(); }
+        }
     });
 
     const auto locked = answer.get();

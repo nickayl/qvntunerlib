@@ -1,9 +1,12 @@
 #include <chrono>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include "adapters/tsduck/ts_file_reception.hpp"
@@ -31,7 +34,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 const TerrestrialMultiplex any_carrier(Frequency::from_hertz(474'000'000).value(), 8'000'000u, std::nullopt);
 
-// A file of its own for one case, removed with it.
+/// @brief Owns a temporary recording for one case.
 class Recording final {
 public:
     explicit Recording(const Bytes& bytes, const std::string& name)
@@ -185,7 +188,52 @@ TEST_CASE("A replay publishes the recording again and again until it is stopped,
     stream.stop();
 
     CHECK(received >= bytes.size() * 20);
-    // 188,000 bytes at 20 Mb/s take 75 ms: a replay with no pace takes none.
+    // The fallback rate requires at least 75 ms.
     CHECK(took >= 60ms);
     CHECK_FALSE(signal.read(0).has_value());
+}
+
+namespace {
+/// @brief Counts stream outcome notifications.
+class CountStreamDiagnostic final : public qvn::application::StreamDiagnostic {
+public:
+    void ended() noexcept override { ++normal; }
+    void failed(TunerError reason) noexcept override { last = reason; ++failures; }
+    std::atomic<int> normal{0};
+    std::atomic<int> failures{0};
+    std::atomic<TunerError> last{TunerError::busy};
+};
+}
+
+TEST_CASE("Replay reports normal shutdown and callback failures without throwing from its thread", "[tsduck][file][diagnostic]")
+{
+    Bytes bytes;
+    fill(bytes, 50);
+    const Recording recording(bytes, "diagnostic");
+    const auto run = [&](bool packet_fails, bool end_fails) {
+        auto diagnostic = std::make_shared<CountStreamDiagnostic>();
+        std::promise<void> received;
+        std::atomic_flag announced{};
+        auto ready = received.get_future();
+        qvn::adapters::StreamOutput output{
+            [&](std::span<const std::uint8_t>) {
+                if (!announced.test_and_set()) { received.set_value(); }
+                if (packet_fails) { throw std::runtime_error("packet"); }
+            },
+            [](qvn::application::GuideEvent) {},
+            [](const qvn::application::SignalReading&) {},
+            [&] { if (end_fails) { throw std::runtime_error("end"); } },
+            diagnostic,
+        };
+        TsFileMultiplexStream stream(recording.path(), std::move(output));
+        REQUIRE(stream.start(any_carrier));
+        REQUIRE(ready.wait_for(2s) == std::future_status::ready);
+        stream.stop();
+        CHECK(diagnostic->failures == (packet_fails || end_fails ? 1 : 0));
+        CHECK(diagnostic->normal == (packet_fails || end_fails ? 0 : 1));
+        if (packet_fails || end_fails) { CHECK(diagnostic->last == TunerError::failed); }
+    };
+    run(false, false);
+    run(true, false);
+    run(false, true);
 }

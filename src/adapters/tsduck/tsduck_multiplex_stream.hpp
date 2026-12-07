@@ -25,8 +25,10 @@ public:
     /// @param signal The board the signal is read onto about once a second; it outlives this object.
     /// @param tuner The index the board knows this tuner by.
     /// @param platform The shared platform; null is refused.
+    /// @param diagnostic The optional stream outcome sink.
     TsduckMultiplexStream(std::string device, std::chrono::milliseconds lock_wait, application::PacketFanOut& packets,
-        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform);
+        application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner, std::shared_ptr<const TsduckPlatform> platform,
+        std::shared_ptr<application::StreamDiagnostic> diagnostic = {});
 
     /// @brief Makes a stream with callbacks that receive its output.
     /// @param device The tuner device name.

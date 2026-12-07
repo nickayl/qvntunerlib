@@ -9,6 +9,7 @@
 #include <future>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 
@@ -449,4 +450,125 @@ TEST_CASE("TSDuck ABI 2.1 retains a bounded diagnostic for each native handle", 
     CHECK(qvn_td_last_error(nullptr, nullptr, nullptr, nullptr, nullptr, 0) > 0);
     CHECK(qvn_td_last_error(nullptr, nullptr, filter, nullptr, nullptr, 0) > 0);
     qvn_td_filter_destroy(filter);
+}
+
+TEST_CASE("Stream outcome notices distinguish a stopped replay from a callback failure", "[tsduck][abi][stream-notice]")
+{
+    using namespace std::chrono_literals;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("qvn-abi-notice-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ts");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); }
+    } cleanup{path};
+    {
+        std::array<uint8_t, 376> bytes{};
+        bytes[0] = bytes[188] = 0x47;
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(file.good());
+    }
+    const auto utf8 = path.u8string();
+    const std::string source(utf8.begin(), utf8.end());
+    const qvn_td_carrier carrier{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 0};
+    struct Notices {
+        std::atomic<int> ended{0};
+        std::atomic<int> failed{0};
+        std::array<char, 256> reason{};
+        uint64_t reason_size = 0;
+    } notices;
+    struct Registration { ~Registration() { (void)qvn_td_set_notice_cb(nullptr, nullptr); } } registration;
+    REQUIRE(qvn_td_set_notice_cb(&notices, [](void* context, int32_t notice) noexcept {
+        auto& value = *static_cast<Notices*>(context);
+        if (notice == QVN_TD_NOTICE_STREAM_ENDED) { ++value.ended; }
+        if (notice == QVN_TD_NOTICE_STREAM_FAILED) {
+            value.reason_size = qvn_td_last_error(nullptr, nullptr, nullptr, nullptr, value.reason.data(), value.reason.size());
+            ++value.failed;
+        }
+    }) == QVN_TD_OK);
+    for (const bool fail : {false, true}) {
+        struct Gate { std::promise<void> received; std::atomic_flag sent{}; bool fail; };
+        Gate gate{std::promise<void>{}, {}, fail};
+        auto received = gate.received.get_future();
+        auto* stream = qvn_td_stream_create({source.data(), source.size()}, 100, QVN_TD_SOURCE_RECORDING, &gate,
+            [](void* context, const uint8_t*, uint64_t) {
+                auto& gate = *static_cast<Gate*>(context);
+                if (!gate.sent.test_and_set()) { gate.received.set_value(); }
+                if (gate.fail) { throw std::runtime_error("test packet callback"); }
+            }, [](void*, const qvn_td_event*) noexcept {}, [](void*, const qvn_td_signal*) noexcept {}, [](void*) noexcept {});
+        REQUIRE(stream);
+        REQUIRE(qvn_td_stream_start(stream, &carrier) == QVN_TD_OK);
+        const auto ready = received.wait_for(2s);
+        qvn_td_stream_stop(stream);
+        qvn_td_stream_destroy(stream);
+        REQUIRE(ready == std::future_status::ready);
+    }
+    CHECK(notices.ended == 1);
+    CHECK(notices.failed == 1);
+    CHECK(std::string_view(notices.reason.data(), notices.reason_size) == "tuner.failed");
+}
+
+TEST_CASE("Clearing a notice recipient waits for an in-flight stream callback", "[tsduck][abi][stream-notice]")
+{
+    using namespace std::chrono_literals;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("qvn-abi-drain-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".ts");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code error; std::filesystem::remove(path, error); }
+    } cleanup{path};
+    {
+        std::array<uint8_t, 376> bytes{};
+        bytes[0] = bytes[188] = 0x47;
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(file.good());
+    }
+    struct Gate { std::promise<void> received; std::promise<void> entered; std::shared_future<void> release; std::atomic_flag sent{}; };
+    std::promise<void> release;
+    Gate gate{std::promise<void>{}, std::promise<void>{}, release.get_future().share()};
+    auto received = gate.received.get_future();
+    auto entered = gate.entered.get_future();
+    REQUIRE(qvn_td_set_notice_cb(&gate, [](void* context, int32_t notice) noexcept {
+        if (notice != QVN_TD_NOTICE_STREAM_ENDED) { return; }
+        auto& gate = *static_cast<Gate*>(context);
+        gate.entered.set_value();
+        gate.release.wait();
+    }) == QVN_TD_OK);
+    const auto utf8 = path.u8string();
+    const std::string source(utf8.begin(), utf8.end());
+    const qvn_td_carrier carrier{474000000, 8000000, 0, QVN_TD_TERRESTRIAL, -1, 0, 0};
+    auto* stream = qvn_td_stream_create({source.data(), source.size()}, 100, QVN_TD_SOURCE_RECORDING, &gate,
+        [](void* context, const uint8_t*, uint64_t) noexcept {
+            auto& gate = *static_cast<Gate*>(context);
+            if (!gate.sent.test_and_set()) { gate.received.set_value(); }
+        }, [](void*, const qvn_td_event*) noexcept {}, [](void*, const qvn_td_signal*) noexcept {}, [](void*) noexcept {});
+    REQUIRE(stream);
+    REQUIRE(qvn_td_stream_start(stream, &carrier) == QVN_TD_OK);
+    const auto got = received.wait_for(2s);
+    auto stopped = std::async(std::launch::async, [stream] { qvn_td_stream_stop(stream); });
+    const auto callback_entered = entered.wait_for(2s);
+    auto cleared = std::async(std::launch::async, [] { return qvn_td_set_notice_cb(nullptr, nullptr); });
+    const auto before_release = cleared.wait_for(100ms);
+    release.set_value();
+    const auto cleared_status = cleared.wait_for(2s);
+    const auto stopped_status = stopped.wait_for(2s);
+    CHECK(got == std::future_status::ready);
+    CHECK(callback_entered == std::future_status::ready);
+    CHECK(before_release == std::future_status::timeout);
+    REQUIRE(cleared_status == std::future_status::ready);
+    CHECK(cleared.get() == QVN_TD_OK);
+    REQUIRE(stopped_status == std::future_status::ready);
+    stopped.get();
+    qvn_td_stream_destroy(stream);
+}
+
+TEST_CASE("A notice callback cannot replace itself reentrantly", "[tsduck][abi][stream-notice]")
+{
+    int32_t result = QVN_TD_OK;
+    REQUIRE(qvn_td_set_notice_cb(&result, [](void* context, int32_t) noexcept {
+        *static_cast<int32_t*>(context) = qvn_td_set_notice_cb(nullptr, nullptr);
+    }) == QVN_TD_OK);
+    CHECK(result == QVN_TD_INVALID_REQUEST);
+    CHECK(qvn_td_set_notice_cb(nullptr, nullptr) == QVN_TD_OK);
 }

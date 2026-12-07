@@ -22,8 +22,9 @@ constexpr std::size_t pace_sample = 20'000;
 } // namespace
 
 TsFileMultiplexStream::TsFileMultiplexStream(std::filesystem::path recording, application::PacketFanOut& packets,
-    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner)
-    : TsFileMultiplexStream(std::move(recording), stream_output(packets, events, signal, tuner))
+    application::GuideStore& events, application::SignalBoard& signal, std::size_t tuner,
+    std::shared_ptr<application::StreamDiagnostic> diagnostic)
+    : TsFileMultiplexStream(std::move(recording), stream_output(packets, events, signal, tuner, std::move(diagnostic)))
 {
 }
 
@@ -65,6 +66,7 @@ std::expected<void, application::TunerError> TsFileMultiplexStream::start(const 
     }
 
     replaying_ = std::jthread([this](std::stop_token stop) {
+        bool failed = false;
         try {
             std::ifstream file(recording_, std::ios::binary);
             std::vector<std::uint8_t> buffer(pace_sample * ts::PKT_SIZE);
@@ -95,8 +97,12 @@ std::expected<void, application::TunerError> TsFileMultiplexStream::start(const 
                 due += std::chrono::microseconds(whole * 8 * 1'000'000 / pace);
                 std::this_thread::sleep_until(due);
             }
-        } catch (...) {}
-        try { output_.end(); } catch (...) {}
+        } catch (...) { failed = true; }
+        try { output_.end(); } catch (...) { failed = true; }
+        if (output_.diagnostic) {
+            if (failed || !stop.stop_requested()) { output_.diagnostic->failed(application::TunerError::failed); }
+            else { output_.diagnostic->ended(); }
+        }
     });
     return {};
 }
@@ -109,14 +115,15 @@ void TsFileMultiplexStream::stop()
     }
 }
 
-TsFileReception::TsFileReception(std::filesystem::path recording, application::GuideStore& events, application::SignalBoard& signal)
-    : recording_(std::move(recording)), events_(events), signal_(signal)
+TsFileReception::TsFileReception(std::filesystem::path recording, application::GuideStore& events, application::SignalBoard& signal,
+    std::shared_ptr<application::StreamDiagnostic> diagnostic)
+    : recording_(std::move(recording)), events_(events), signal_(signal), diagnostic_(std::move(diagnostic))
 {
 }
 
 std::unique_ptr<application::MultiplexStream> TsFileReception::stream(std::size_t tuner, application::PacketFanOut& packets)
 {
-    return std::make_unique<TsFileMultiplexStream>(recording_, packets, events_, signal_, tuner);
+    return std::make_unique<TsFileMultiplexStream>(recording_, packets, events_, signal_, tuner, diagnostic_);
 }
 
 std::unique_ptr<application::ServiceFilter> TsFileReception::filter(domain::ServiceId service)

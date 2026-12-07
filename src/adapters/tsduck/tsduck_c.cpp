@@ -1,14 +1,17 @@
 #include "adapters/tsduck/tsduck_c.h"
+#include "adapters/tsduck/tsduck_status.hpp"
 #include "adapters/native_carrier_wire.hpp"
 #include "adapters/native_signal_wire.hpp"
 #include "adapters/bounded_diagnostic.hpp"
 #include "adapters/bda/bda_vendor_extensions.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <string_view>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -44,28 +47,95 @@ struct qvn_td_event_reader {
 
 namespace {
 
+using Diagnostic = adapters::BoundedDiagnostic<256>;
+thread_local Diagnostic create_error;
+class BridgeStreamDiagnostic;
+thread_local const BridgeStreamDiagnostic* dispatching_notice = nullptr;
+
+/// @brief Forwards stream outcomes to the registered ABI notice callback.
+class BridgeStreamDiagnostic final : public application::StreamDiagnostic {
+public:
+    /// @brief Replaces the notice recipient.
+    /// @param context The caller context.
+    /// @param callback The recipient, or null to clear it.
+    void set(void* context, qvn_td_notice_cb callback)
+    {
+        if (dispatching_notice == this) { throw std::invalid_argument("reentrant notice registration"); }
+        std::unique_lock lock(mutex_);
+        callback_ = nullptr;
+        drained_.wait(lock, [this] { return in_flight_ == 0; });
+        context_ = context;
+        callback_ = callback;
+        failure_.clear();
+    }
+
+    /// @brief Forwards one notice.
+    /// @param value The ABI notice.
+    void publish(int32_t value) noexcept
+    {
+        try {
+            qvn_td_notice_cb callback;
+            void* context;
+            {
+                const std::scoped_lock lock(mutex_);
+                callback = callback_;
+                context = context_;
+                if (callback) { ++in_flight_; }
+            }
+            if (callback) {
+                const auto* previous = dispatching_notice;
+                dispatching_notice = this;
+                try { callback(context, value); } catch (...) { failure_.set("bridge.notice_failed"); }
+                dispatching_notice = previous;
+                {
+                    const std::scoped_lock lock(mutex_);
+                    --in_flight_;
+                }
+                drained_.notify_all();
+            }
+        } catch (...) {
+            failure_.set("bridge.notice_failed");
+        }
+    }
+
+    /// @brief Copies the last callback failure.
+    /// @param destination The buffer, or null to query its size.
+    /// @param capacity The buffer capacity.
+    /// @return The byte count.
+    [[nodiscard]] uint64_t failure(char* destination, uint64_t capacity) const noexcept { return failure_.copy(destination, capacity); }
+
+    /// @inheritdoc
+    void ended() noexcept override { publish(QVN_TD_NOTICE_STREAM_ENDED); }
+    /// @inheritdoc
+    void failed(application::TunerError reason) noexcept override
+    {
+        create_error.set(application::code_of(reason));
+        publish(QVN_TD_NOTICE_STREAM_FAILED);
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable drained_;
+    std::size_t in_flight_ = 0;
+    void* context_ = nullptr;
+    qvn_td_notice_cb callback_ = nullptr;
+    adapters::BoundedDiagnostic<256> failure_;
+};
+
 struct BridgeComposition {
     adapters::BdaVendorExtensions registry;
     std::shared_ptr<const adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create(registry);
+    std::shared_ptr<BridgeStreamDiagnostic> diagnostic = std::make_shared<BridgeStreamDiagnostic>();
 };
 BridgeComposition bridge_composition;
 
-using Diagnostic = adapters::BoundedDiagnostic<256>;
-thread_local Diagnostic create_error;
-
 std::string_view status_text(int32_t result) noexcept
 {
-    switch (result) {
-    case QVN_TD_OK: return {};
-    case QVN_TD_BUSY: return "tuner.busy";
-    case QVN_TD_NO_SIGNAL: return "tuner.no_signal";
-    case QVN_TD_GONE: return "tuner.gone";
-    case QVN_TD_FAILED: return "tuner.failed";
-    case QVN_TD_PLP_REQUIRED: return "tuner.plp_required";
-    case QVN_TD_PLP_UNSUPPORTED: return "tuner.plp_unsupported";
-    case QVN_TD_INVALID_REQUEST: return "tuner.invalid_request";
-    }
-    return "tuner.unknown";
+    if (result == QVN_TD_OK) { return {}; }
+    if (result == QVN_TD_INVALID_REQUEST) { return "tuner.invalid_request"; }
+    bool unknown = false;
+    const auto error = adapters::TsduckStatus().read(result, [&](int32_t) { unknown = true; });
+    return unknown ? "tuner.unknown" : application::code_of(error);
 }
 
 template<typename F>
@@ -121,25 +191,25 @@ int32_t call_tuner(qvn_td_tuner* handle, F&& operation) noexcept
 template<typename T, typename F>
 T* create(F&& operation) noexcept
 {
-    T* value = nullptr;
-    call([&]() -> int32_t {
-        value = operation();
-        return value ? QVN_TD_OK : QVN_TD_INVALID_REQUEST;
-    });
-    return value;
+    // Nested call wrappers trigger an MSVC internal compiler error.
+    create_error.clear();
+    try {
+        T* value = operation();
+        if (!value) { create_error.set("tuner.invalid_request"); }
+        return value;
+    } catch (const std::invalid_argument& error) {
+        create_error.set(error.what());
+    } catch (const std::exception& error) {
+        create_error.set(error.what());
+    } catch (...) {
+        create_error.set("bridge.unknown_failure");
+    }
+    return nullptr;
 }
 
 int32_t status(application::TunerError error)
 {
-    switch (error) {
-    case application::TunerError::busy: return QVN_TD_BUSY;
-    case application::TunerError::no_signal: return QVN_TD_NO_SIGNAL;
-    case application::TunerError::gone: return QVN_TD_GONE;
-    case application::TunerError::failed: return QVN_TD_FAILED;
-    case application::TunerError::plp_required: return QVN_TD_PLP_REQUIRED;
-    case application::TunerError::plp_unsupported: return QVN_TD_PLP_UNSUPPORTED;
-    }
-    return QVN_TD_FAILED;
+    return adapters::TsduckStatus().write(error, [](application::TunerError) { create_error.set("tuner.unknown"); });
 }
 
 std::string text(qvn_td_text value)
@@ -192,17 +262,15 @@ uint32_t QVN_TD_CALL qvn_td_minor_version(void) { return QVN_TD_ABI_MINOR; }
 int32_t QVN_TD_CALL qvn_td_set_notice_cb(void* context, qvn_td_notice_cb callback)
 {
     return call([&]() -> int32_t {
+        bridge_composition.diagnostic->set(context, callback);
         if (!callback) {
             bridge_composition.registry.set_notice({});
         } else {
-            bridge_composition.registry.set_notice([=](adapters::BdaNotice notice) {
-                switch (notice) {
-                case adapters::BdaNotice::unknown_device: callback(context, QVN_TD_NOTICE_BDA_UNKNOWN); break;
-                case adapters::BdaNotice::uncalibrated_measure: callback(context, QVN_TD_NOTICE_BDA_UNCALIBRATED); break;
-                case adapters::BdaNotice::malformed_id: callback(context, QVN_TD_NOTICE_BDA_MALFORMED); break;
-                }
+            bridge_composition.registry.set_notice([sink = bridge_composition.diagnostic](adapters::BdaNotice notice) {
+                const auto wire = adapters::TsduckStatus().notice(notice, [](adapters::BdaNotice) {});
+                sink->publish(wire);
             });
-            callback(context, bridge_composition.platform->supports_quality() ? QVN_TD_NOTICE_QUALITY_AVAILABLE
+            bridge_composition.diagnostic->publish(bridge_composition.platform->supports_quality() ? QVN_TD_NOTICE_QUALITY_AVAILABLE
                 : QVN_TD_NOTICE_QUALITY_UNAVAILABLE);
         }
         return QVN_TD_OK;
@@ -292,6 +360,7 @@ uint64_t QVN_TD_CALL qvn_td_last_error(const qvn_td_tuner* tuner, const qvn_td_s
     const auto count = static_cast<unsigned>(tuner != nullptr) + static_cast<unsigned>(stream != nullptr) +
         static_cast<unsigned>(filter != nullptr) + static_cast<unsigned>(event != nullptr);
     if (count > 1) { return 0; }
+    if (count == 0 && create_error.view().empty()) { return bridge_composition.diagnostic->failure(destination, capacity); }
     const Diagnostic* diagnostic = &create_error;
     if (tuner) { diagnostic = &tuner->diagnostic; }
     if (stream) { diagnostic = &stream->diagnostic; }
@@ -329,7 +398,8 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
                 const qvn_td_signal value = adapters::SignalWire().write(reading);
                 signal(context, &value);
             },
-            [=] { end(context); }
+            [=] { end(context); },
+            bridge_composition.diagnostic
         };
         auto named = text(source);
         std::unique_ptr<application::MultiplexStream> stream;

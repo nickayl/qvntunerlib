@@ -1,4 +1,5 @@
 #include "adapters/native_status_map.hpp"
+#include "adapters/tsduck/tsduck_status.hpp"
 
 #include <array>
 #include <cstdint>
@@ -39,4 +40,24 @@ TEST_CASE("Unknown native status reports exactly once and retains the fallback",
     CHECK(qvn::adapters::map_status(mapping, unknown, Result::failure, report) == Result::failure);
     CHECK(calls == 1);
     CHECK(observed == unknown);
+}
+
+TEST_CASE("TSDuck status and notice tables preserve every defined value and refuse unknown codes", "[adapters][status]")
+{
+    const qvn::adapters::TsduckStatus mapper;
+    using qvn::application::TunerError;
+    const std::array errors{TunerError::busy, TunerError::no_signal, TunerError::gone,
+        TunerError::failed, TunerError::plp_required, TunerError::plp_unsupported};
+    int unknown = 0;
+    for (const auto error : errors) {
+        const auto written = mapper.write(error, [&](TunerError) { ++unknown; });
+        CHECK(mapper.read(written, [&](int32_t) { ++unknown; }) == error);
+    }
+    CHECK(mapper.read(QVN_TD_INVALID_REQUEST, [&](int32_t) { ++unknown; }) == TunerError::failed);
+    CHECK(mapper.read(-1, [&](int32_t) { ++unknown; }) == TunerError::failed);
+    CHECK(mapper.read(INT32_MAX, [&](int32_t) { ++unknown; }) == TunerError::failed);
+    CHECK(mapper.write(static_cast<TunerError>(-1), [&](TunerError) { ++unknown; }) == QVN_TD_FAILED);
+    CHECK(mapper.notice(qvn::adapters::BdaNotice::malformed_id, [&](qvn::adapters::BdaNotice) { ++unknown; }) == QVN_TD_NOTICE_BDA_MALFORMED);
+    CHECK(mapper.notice(static_cast<qvn::adapters::BdaNotice>(-1), [&](qvn::adapters::BdaNotice) { ++unknown; }) == -1);
+    CHECK(unknown == 4);
 }

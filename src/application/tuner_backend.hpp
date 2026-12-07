@@ -11,6 +11,7 @@
 #include "application/multiplex_decoding.hpp"
 #include "application/reception.hpp"
 #include "application/signal_board.hpp"
+#include "application/stream_diagnostic.hpp"
 #include "application/tuner.hpp"
 
 namespace qvn::application {
@@ -23,6 +24,8 @@ struct BackendRequest {
     std::chrono::milliseconds lock_wait{8000};
     /// @brief Decodes the tables of packets the backend receives undecoded; none when the build holds no decoder.
     std::shared_ptr<const MultiplexDecoding> decoding{};
+    /// @brief Receives stream outcomes when the host supplies a diagnostic sink.
+    std::shared_ptr<StreamDiagnostic> stream_diagnostic{};
 };
 
 /// @brief Represents one way of receiving multiplexes: the tuners it has and what reads from them.

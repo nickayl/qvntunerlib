@@ -5,10 +5,11 @@ target_link_libraries(qvn_host_options PUBLIC qvn::application)
 qvn_target_warnings(qvn_host_options)
 
 # The catalogue links whichever adapters this build holds and names each by a definition.
+find_package(spdlog CONFIG REQUIRED)
 add_library(qvn_host_backends STATIC backend_catalogue.cpp built_in_backends.cpp)
 add_library(qvn::host_backends ALIAS qvn_host_backends)
 target_include_directories(qvn_host_backends PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
-target_link_libraries(qvn_host_backends PUBLIC qvn::application)
+target_link_libraries(qvn_host_backends PUBLIC qvn::application PRIVATE spdlog::spdlog)
 foreach(_adapter IN ITEMS tsduck hdhomerun satip usbhost)
     if(TARGET qvn::${_adapter})
         string(TOUPPER ${_adapter} _name)
