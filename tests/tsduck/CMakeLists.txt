@@ -7,6 +7,7 @@ if(NOT WIN32 OR TARGET qvn_tsduck_native)
     find_package(Catch2 3.16 CONFIG REQUIRED)
 
     add_executable(qvn_tsduck_tests
+        ../../src/host/backend_catalogue.cpp
         ../support/no_dialogs.cpp
         event_reader_tests.cpp
         nit_carrier_tests.cpp

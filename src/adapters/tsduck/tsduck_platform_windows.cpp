@@ -64,10 +64,9 @@ private:
 
 } // namespace
 
-const TsduckPlatform& TsduckPlatform::instance()
+std::unique_ptr<TsduckPlatform> TsduckPlatform::create(BdaVendorExtensions& registry)
 {
-    static const WindowsPlatform platform(BdaVendorExtensions::shared());
-    return platform;
+    return std::make_unique<WindowsPlatform>(registry);
 }
 
 } // namespace qvn::adapters

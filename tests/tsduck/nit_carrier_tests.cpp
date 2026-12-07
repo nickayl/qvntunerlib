@@ -4,12 +4,18 @@
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
+#include "adapters/tsduck/tsduck_backend.hpp"
+#include "host/backend_catalogue.hpp"
+#if defined(_WIN32)
+#include "adapters/bda/bda_vendor_extensions.hpp"
+#endif
 #include "application/multiplex_key.hpp"
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -28,7 +34,45 @@
 using namespace qvn;
 using namespace std::chrono_literals;
 
+TEST_CASE("A native backend retains its platform when its catalogue is destroyed", "[tsduck][composition]")
+{
+#if defined(_WIN32)
+    adapters::BdaVendorExtensions registry;
+    std::shared_ptr<const adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create(registry);
+#else
+    std::shared_ptr<const adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create();
+#endif
+    std::weak_ptr<const adapters::TsduckPlatform> observer = platform;
+    std::unique_ptr<application::TunerBackend> backend;
+    {
+        host::BackendCatalogue catalogue;
+        REQUIRE(catalogue.add("tsduck", [platform](application::BackendRequest request) {
+            return std::make_unique<adapters::TsduckBackend>(std::move(request), platform);
+        }));
+        auto made = catalogue.make("tsduck", {"unused", 500ms});
+        REQUIRE(made);
+        backend = std::move(*made);
+        platform.reset();
+    }
+    REQUIRE_FALSE(observer.expired());
+    CHECK(backend->tuner(0));
+    CHECK(backend->inventory());
+    backend.reset();
+    CHECK(observer.expired());
+    CHECK_THROWS_AS(adapters::TsduckBackend((application::BackendRequest{"unused", 500ms}), nullptr), std::invalid_argument);
+}
+
 namespace {
+
+struct TestPlatform {
+#if defined(_WIN32)
+    adapters::BdaVendorExtensions registry;
+    std::unique_ptr<adapters::TsduckPlatform> value = adapters::TsduckPlatform::create(registry);
+#else
+    std::unique_ptr<adapters::TsduckPlatform> value = adapters::TsduckPlatform::create();
+#endif
+};
+
 
 const domain::TerrestrialMultiplex requested(domain::Frequency::from_hertz(546000000).value(),
     8000000, std::nullopt, domain::TerrestrialGeneration::second);
@@ -159,7 +203,8 @@ TEST_CASE("A single T2 pipe locks without selection on the tuner emulator; multi
 {
     for (const bool multiple : {false, true}) {
         const EmulatedTuner emulation(multiple);
-        adapters::TsduckTuner tuner(emulation.name(), 500ms, adapters::TsduckPlatform::instance());
+        TestPlatform platform;
+        adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
         const auto lock = tuner.tune(requested);
         INFO(tuner.last_failure());
         REQUIRE(lock);
@@ -217,7 +262,8 @@ TEST_CASE("An announced selected pipe is accepted, an ignored or unconfirmed sel
 TEST_CASE("The tuner emulator that ignores a selected pipe cannot return the wrong transport as success", "[tsduck][nit]")
 {
     const EmulatedTuner emulation(false);
-    adapters::TsduckTuner tuner(emulation.name(), 500ms, adapters::TsduckPlatform::instance());
+    TestPlatform platform;
+    adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
     const auto frequency = requested.frequency();
     const domain::TerrestrialMultiplex honoured(frequency, 8000000, domain::Plp::from(0).value());
     const domain::TerrestrialMultiplex ignored(frequency, 8000000, domain::Plp::from(1).value());
@@ -240,7 +286,8 @@ TEST_CASE("A locator rejecting the requested pipe is distinct from a busy or mis
 TEST_CASE("The strict emulator starts once per scan and repeated service reads use its retained tables", "[tsduck][nit][lifecycle]")
 {
     const EmulatedTuner emulation(false);
-    adapters::TsduckTuner tuner(emulation.name(), 500ms, adapters::TsduckPlatform::instance());
+    TestPlatform platform;
+    adapters::TsduckTuner tuner(emulation.name(), 500ms, *platform.value);
     REQUIRE(tuner.tune(requested));
     const auto first = tuner.read_services();
     const auto second = tuner.read_services();
@@ -261,7 +308,8 @@ TEST_CASE("Live selected-pipe verification reads the running emulator without re
         [](const application::SignalReading&) {},
         [] {}
     };
-    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), adapters::TsduckPlatform::instance());
+    TestPlatform platform;
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), *platform.value);
     const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
     const domain::TerrestrialMultiplex ignored(requested.frequency(), 8000000, domain::Plp::from(1).value());
     REQUIRE(stream.start(honoured));
@@ -276,7 +324,8 @@ TEST_CASE("Live verification uses the NIT PID named by the PAT, not a misleading
     const EmulatedTuner emulation(false, true);
     adapters::StreamOutput output{[](std::span<const std::uint8_t>) {}, [](application::GuideEvent) {},
         [](const application::SignalReading&) {}, [] {}};
-    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), adapters::TsduckPlatform::instance());
+    TestPlatform platform;
+    adapters::TsduckMultiplexStream stream(emulation.name(), 500ms, std::move(output), *platform.value);
     const domain::TerrestrialMultiplex honoured(requested.frequency(), 8000000, domain::Plp::from(0).value());
     REQUIRE(stream.start(honoured));
     stream.stop();

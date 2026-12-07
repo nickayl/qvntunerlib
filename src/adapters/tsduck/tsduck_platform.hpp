@@ -11,6 +11,8 @@ namespace ts { class Tuner; class Report; }
 
 namespace qvn::adapters {
 
+class BdaVendorExtensions;
+
 /// @brief USB identifiers reported by a platform device reader.
 struct TsduckDeviceIdentity {
     /// @brief The USB vendor.
@@ -34,8 +36,13 @@ public:
     TsduckPlatform(const TsduckPlatform&) = delete;
     TsduckPlatform& operator=(const TsduckPlatform&) = delete;
 
-    /// @brief Provides the platform leaf to native composition roots.
-    [[nodiscard]] static const TsduckPlatform& instance();
+#if defined(_WIN32)
+    /// @brief Creates a Windows platform bound to its owning vendor registry.
+    [[nodiscard]] static std::unique_ptr<TsduckPlatform> create(BdaVendorExtensions& registry);
+#else
+    /// @brief Creates the platform of the current native build.
+    [[nodiscard]] static std::unique_ptr<TsduckPlatform> create();
+#endif
 
     /// @brief Identifies a USB model through the supported platform source.
     [[nodiscard]] virtual std::optional<TsduckDeviceIdentity> identify(std::string_view path) const = 0;

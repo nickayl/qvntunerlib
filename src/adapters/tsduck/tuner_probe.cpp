@@ -11,6 +11,9 @@
 #include "adapters/tsduck/tsduck_multiplex_stream.hpp"
 #include "adapters/tsduck/tsduck_tuner.hpp"
 #include "adapters/tsduck/tsduck_platform.hpp"
+#if defined(_WIN32)
+#include "adapters/bda/bda_vendor_extensions.hpp"
+#endif
 #include "application/scan_use_case.hpp"
 
 using namespace qvn;
@@ -18,13 +21,13 @@ using namespace qvn;
 namespace {
 
 // Reads a multiplex for some seconds and says how much arrived and whether it kept its sync.
-int stream(const char* device, const domain::Frequency frequency, int seconds)
+int stream(const char* device, const domain::Frequency frequency, int seconds, const adapters::TsduckPlatform& platform)
 {
     application::PacketFanOut packets(64 * 1024 * 1024);
     const auto reader = packets.subscribe();
     application::GuideStore events(4096);
     application::SignalBoard signal(1);
-    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, adapters::TsduckPlatform::instance());
+    adapters::TsduckMultiplexStream source(device, std::chrono::seconds(8), packets, events, signal, 0, platform);
     const domain::TerrestrialMultiplex multiplex(frequency, 8'000'000u, std::nullopt);
     if (const auto started = source.start(multiplex); !started) {
         std::cout << "not started: " << application::code_of(started.error()) << '\n';
@@ -58,6 +61,13 @@ int stream(const char* device, const domain::Frequency frequency, int seconds)
 
 int main(int argc, char* argv[])
 {
+#if defined(_WIN32)
+    adapters::BdaVendorExtensions registry;
+    const auto owned_platform = adapters::TsduckPlatform::create(registry);
+#else
+    const auto owned_platform = adapters::TsduckPlatform::create();
+#endif
+    const auto& platform = *owned_platform;
     if (argc == 5 && std::string_view(argv[1]) == "--stream") {
         std::uint64_t hertz = 0;
         int seconds = 0;
@@ -70,7 +80,7 @@ int main(int argc, char* argv[])
             std::cerr << "usage: qvn_tuner_probe --stream <device> <hertz> <seconds 1-600>\n";
             return 2;
         }
-        return stream(argv[2], *frequency, seconds);
+        return stream(argv[2], *frequency, seconds, platform);
     }
 
     if (argc < 3) {
@@ -95,7 +105,7 @@ int main(int argc, char* argv[])
         carriers.push_back(&multiplex);
     }
 
-    adapters::TsduckTuner tuner(argv[1], std::chrono::seconds(8), adapters::TsduckPlatform::instance());
+    adapters::TsduckTuner tuner(argv[1], std::chrono::seconds(8), platform);
     const application::ChannelNumbering numbering;
     const application::ScanUseCase scan(numbering, [] { std::this_thread::sleep_for(std::chrono::seconds(4)); });
     const auto report = scan.scan(tuner, carriers, [](const application::ScanProgress& step) {

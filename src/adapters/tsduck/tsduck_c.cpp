@@ -30,6 +30,12 @@ struct qvn_td_event_reader { adapters::TsduckEventReader value; };
 
 namespace {
 
+struct BridgeComposition {
+    adapters::BdaVendorExtensions registry;
+    std::unique_ptr<adapters::TsduckPlatform> platform = adapters::TsduckPlatform::create(registry);
+};
+BridgeComposition bridge_composition;
+
 template<typename F>
 int32_t call(F&& operation) noexcept
 {
@@ -147,16 +153,16 @@ int32_t QVN_TD_CALL qvn_td_set_notice_cb(void* context, qvn_td_notice_cb callbac
 {
     return call([&]() -> int32_t {
         if (!callback) {
-            adapters::BdaVendorExtensions::shared().set_notice({});
+            bridge_composition.registry.set_notice({});
         } else {
-            adapters::BdaVendorExtensions::shared().set_notice([=](adapters::BdaNotice notice) {
+            bridge_composition.registry.set_notice([=](adapters::BdaNotice notice) {
                 switch (notice) {
                 case adapters::BdaNotice::unknown_device: callback(context, QVN_TD_NOTICE_BDA_UNKNOWN); break;
                 case adapters::BdaNotice::uncalibrated_measure: callback(context, QVN_TD_NOTICE_BDA_UNCALIBRATED); break;
                 case adapters::BdaNotice::malformed_id: callback(context, QVN_TD_NOTICE_BDA_MALFORMED); break;
                 }
             });
-            callback(context, adapters::TsduckPlatform::instance().supports_quality() ? QVN_TD_NOTICE_QUALITY_AVAILABLE
+            callback(context, bridge_composition.platform->supports_quality() ? QVN_TD_NOTICE_QUALITY_AVAILABLE
                 : QVN_TD_NOTICE_QUALITY_UNAVAILABLE);
         }
         return QVN_TD_OK;
@@ -169,7 +175,7 @@ qvn_td_tuner* QVN_TD_CALL qvn_td_tuner_create(qvn_td_text source, uint32_t wait_
         auto named = text(source);
         std::unique_ptr<application::Tuner> tuner;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { tuner = std::make_unique<adapters::TsFileTuner>(file_path(named)); }
-        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms), adapters::TsduckPlatform::instance()); }
+        else if (source_kind == QVN_TD_SOURCE_DEVICE) { tuner = std::make_unique<adapters::TsduckTuner>(std::move(named), std::chrono::milliseconds(wait_ms), *bridge_composition.platform); }
         else { return static_cast<qvn_td_tuner*>(nullptr); }
         return new qvn_td_tuner{std::move(tuner)};
     });
@@ -233,7 +239,7 @@ int32_t QVN_TD_CALL qvn_td_inventory(int32_t source_kind, void* context, qvn_td_
 {
     return call([&]() -> int32_t {
         if (!callback || (source_kind != QVN_TD_SOURCE_DEVICE && source_kind != QVN_TD_SOURCE_RECORDING)) { return QVN_TD_FAILED; }
-        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(adapters::TsduckPlatform::instance()).list();
+        const auto listed = source_kind == QVN_TD_SOURCE_RECORDING ? adapters::TsFileInventory().list() : adapters::TsduckDeviceInventory(*bridge_composition.platform).list();
         for (const auto& device : listed) {
             std::vector<qvn_td_text> systems;
             for (const auto& system : device.systems) { systems.push_back(text(system)); }
@@ -263,7 +269,7 @@ qvn_td_stream* QVN_TD_CALL qvn_td_stream_create(qvn_td_text source, uint32_t wai
         std::unique_ptr<application::MultiplexStream> stream;
         if (source_kind == QVN_TD_SOURCE_RECORDING) { stream = std::make_unique<adapters::TsFileMultiplexStream>(file_path(named), std::move(output)); }
         else if (source_kind == QVN_TD_SOURCE_DEVICE) { stream = std::make_unique<adapters::TsduckMultiplexStream>(std::move(named),
-            std::chrono::milliseconds(wait_ms), std::move(output), adapters::TsduckPlatform::instance()); }
+            std::chrono::milliseconds(wait_ms), std::move(output), *bridge_composition.platform); }
         else { return static_cast<qvn_td_stream*>(nullptr); }
         return new qvn_td_stream{std::move(stream)};
     });

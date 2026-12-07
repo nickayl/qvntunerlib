@@ -113,10 +113,4 @@ std::unique_ptr<application::VendorExtension> BdaVendorExtensions::open(std::str
     return std::make_unique<BdaUncalibratedExtension>(std::move(signal));
 }
 
-BdaVendorExtensions& BdaVendorExtensions::shared()
-{
-    static BdaVendorExtensions registry;
-    return registry;
-}
-
 } // namespace qvn::adapters

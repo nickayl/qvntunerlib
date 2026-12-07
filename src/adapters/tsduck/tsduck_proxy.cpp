@@ -1,4 +1,5 @@
 #include "adapters/tsduck/tsduck_backend.hpp"
+#include "adapters/tsduck/tsduck_bridge_backend.hpp"
 #include "adapters/tsduck/tsduck_c.h"
 #include "adapters/tsduck/tsduck_carrier_wire.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
@@ -404,17 +405,17 @@ private:
 
 } // namespace
 
-TsduckBackend::TsduckBackend(BackendRequest request) : request_(std::move(request)) { (void)bridge(); }
-std::unique_ptr<Tuner> TsduckBackend::tuner(std::size_t index) const
+TsduckBridgeBackend::TsduckBridgeBackend(BackendRequest request) : request_(std::move(request)) { (void)bridge(); }
+std::unique_ptr<Tuner> TsduckBridgeBackend::tuner(std::size_t index) const
 {
     if (index != 0) { throw std::out_of_range("TSDuck tuner index"); }
     return std::make_unique<TunerProxy>(request_, false);
 }
-std::unique_ptr<ReceptionFactory> TsduckBackend::reception(GuideStore& events, SignalBoard& signal) const
+std::unique_ptr<ReceptionFactory> TsduckBridgeBackend::reception(GuideStore& events, SignalBoard& signal) const
 {
     return std::make_unique<ReceptionProxy>(request_, false, events, signal);
 }
-std::unique_ptr<DeviceInventory> TsduckBackend::inventory() const { return std::make_unique<InventoryProxy>(false); }
+std::unique_ptr<DeviceInventory> TsduckBridgeBackend::inventory() const { return std::make_unique<InventoryProxy>(false); }
 
 TsFileBackend::TsFileBackend(BackendRequest request) : request_(std::move(request)) { (void)bridge(); }
 std::unique_ptr<Tuner> TsFileBackend::tuner(std::size_t index) const

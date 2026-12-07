@@ -52,10 +52,9 @@ public:
 
 } // namespace
 
-const TsduckPlatform& TsduckPlatform::instance()
+std::unique_ptr<TsduckPlatform> TsduckPlatform::create()
 {
-    static const GenericPlatform platform;
-    return platform;
+    return std::make_unique<GenericPlatform>();
 }
 
 } // namespace qvn::adapters

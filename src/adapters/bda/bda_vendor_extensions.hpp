@@ -63,9 +63,6 @@ public:
     /// @param signal The reader of the current driver signal.
     [[nodiscard]] std::unique_ptr<application::VendorExtension> open(std::string_view device_path, SignalReader signal);
 
-    /// @brief Gets the process registry shared across tuner openings.
-    [[nodiscard]] static BdaVendorExtensions& shared();
-
 private:
     std::mutex mutex_;
     std::set<std::optional<BdaDeviceId>> reported_;

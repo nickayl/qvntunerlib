@@ -5,6 +5,11 @@
 #if defined(QVN_HAS_TSDUCK)
 #include "adapters/tsduck/tsduck_backend.hpp"
 #include "adapters/tsduck/tsduck_decoding.hpp"
+#if defined(_WIN32)
+#include "adapters/tsduck/tsduck_bridge_backend.hpp"
+#else
+#include "adapters/tsduck/tsduck_platform.hpp"
+#endif
 #endif
 #if defined(QVN_HAS_HDHOMERUN)
 #include "adapters/hdhomerun/hdhomerun_backend.hpp"
@@ -40,7 +45,15 @@ std::expected<bool, std::string> BuiltInBackends::add_to([[maybe_unused]] Backen
         return std::unexpected(opened.error());
     }
     decoding = *opened;
-    add<adapters::TsduckBackend>(catalogue, "tsduck", decoding);
+#if defined(_WIN32)
+    add<adapters::TsduckBridgeBackend>(catalogue, "tsduck", decoding);
+#else
+    auto platform = std::shared_ptr<adapters::TsduckPlatform>(adapters::TsduckPlatform::create());
+    catalogue.add("tsduck", [decoding, platform](application::BackendRequest request) {
+        request.decoding = decoding;
+        return std::make_unique<adapters::TsduckBackend>(std::move(request), platform);
+    });
+#endif
     add<adapters::TsFileBackend>(catalogue, "recording", decoding);
 #endif
 #if defined(QVN_HAS_HDHOMERUN)
