@@ -138,3 +138,37 @@ TEST_CASE("A USB bridge stream closure ends reception for each documented reason
         peer.join();
     }
 }
+
+TEST_CASE("A second-generation USB tune without a pipe does not inherit the previous pipe")
+{
+    testing::FakeBridge peer;
+    REQUIRE(peer.listening());
+    std::array<std::string, 2> requests;
+    peer.run([&](testing::FakeBridge& fake) {
+        for (std::size_t index = 0; index < requests.size(); ++index) {
+            const auto control = fake.accept();
+            static_cast<void>(fake.line(control));
+            fake.send(control, greeting);
+            requests[index] = fake.line(control);
+            fake.send(control, "{\"id\":1,\"ok\":true}\n");
+            static_cast<void>(fake.line(control));
+            fake.send(control, "{\"id\":2,\"ok\":true,\"state\":\"locked\"}\n");
+            const auto stream = fake.accept();
+            static_cast<void>(fake.line(stream));
+            fake.send(stream, greeting);
+            static_cast<void>(fake.line(control));
+            fake.close(stream);
+            fake.close(control);
+        }
+    });
+    adapters::UsbHostSession bridge(peer.path(), 0, 500ms);
+    const auto frequency = *domain::Frequency::from_hertz(546'000'000);
+    REQUIRE(bridge.start(domain::TerrestrialMultiplex(frequency, 8'000'000, *domain::Plp::from(7))));
+    bridge.stop();
+    REQUIRE(bridge.start(domain::TerrestrialMultiplex(frequency, 8'000'000, std::nullopt, domain::TerrestrialGeneration::second)));
+    bridge.stop();
+    peer.join();
+    CHECK(requests[0].find("\"plp\":7") != std::string::npos);
+    CHECK(requests[1].find("\"plp\"") == std::string::npos);
+    CHECK(requests[1].find("\"delivery_system\":\"DVBT2\"") != std::string::npos);
+}

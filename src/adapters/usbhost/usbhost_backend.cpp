@@ -34,7 +34,7 @@ UsbHostBackend::UsbHostBackend(application::BackendRequest request) : request_(s
     }
 #endif
     if (!request_.decoding) {
-        SPDLOG_WARN("USB bridge reception requires a multiplex decoder.");
+        SPDLOG_WARN("The build has no multiplex decoder for USB bridge reception.");
     }
 }
 

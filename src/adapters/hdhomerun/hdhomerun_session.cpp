@@ -72,7 +72,10 @@ std::expected<void, TunerError> HdHomeRunSession::start(const domain::Multiplex&
 {
     stop();
     const auto channel = HdHomeRunChannel().encode(multiplex);
-    if (!channel || index_ > std::numeric_limits<unsigned>::max()) {
+    if (!channel) {
+        return std::unexpected(channel.error());
+    }
+    if (index_ > std::numeric_limits<unsigned>::max()) {
         return std::unexpected(TunerError::failed);
     }
 
@@ -161,7 +164,7 @@ std::expected<application::SignalReading, TunerError> HdHomeRunSession::signal()
     }
     using application::SignalMeasure;
     using application::SignalUnit;
-    return application::SignalReading{status.lock_supported, SignalMeasure{std::min(status.signal_strength, 100u), SignalUnit::percent},
+    return application::SignalReading{status.lock_supported && status.lock_str[0] != '\0', SignalMeasure{std::min(status.signal_strength, 100u), SignalUnit::percent}, std::nullopt,
         SignalMeasure{std::min(status.signal_to_noise_quality, 100u), SignalUnit::percent}};
 }
 

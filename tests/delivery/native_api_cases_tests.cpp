@@ -204,7 +204,7 @@ TEST_CASE("Every signal document of the shared cases is written byte for byte", 
         for (std::size_t index = 0; index < tuners.size(); ++index) {
             if (tuners[index].at("open").get<bool>()) {
                 served.signal.publish(index, SignalReading{tuners[index].at("locked"), measure_of(tuners[index].at("strength")),
-                    measure_of(tuners[index].at("noiseRatio"))});
+                    measure_of(tuners[index].at("noiseRatio")), measure_of(tuners[index].at("quality"))});
             }
         }
         CHECK(served.get("/api/v1/signal") == entry.at("body").get<std::string>());

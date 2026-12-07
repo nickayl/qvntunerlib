@@ -33,7 +33,7 @@ HdHomeRunBackend::HdHomeRunBackend(application::BackendRequest request)
     : request_(std::move(request)), count_(std::max(std::size_t{1}, HdHomeRunSession::count(request_.source)))
 {
     if (!request_.decoding) {
-        SPDLOG_WARN("HDHomeRun reception requires a multiplex decoder.");
+        SPDLOG_WARN("The build has no multiplex decoder for HDHomeRun reception.");
     }
 }
 

@@ -4,34 +4,37 @@
 
 namespace qvn::adapters {
 
-std::optional<std::string> HdHomeRunChannel::automatic(domain::Frequency frequency) const
+std::expected<std::string, application::TunerError> HdHomeRunChannel::automatic(domain::Frequency frequency) const
 {
     if (frequency.hertz() > std::numeric_limits<std::uint32_t>::max()) {
-        return std::nullopt;
+        return std::unexpected(application::TunerError::failed);
     }
     return "auto:" + std::to_string(frequency.hertz());
 }
 
-std::optional<std::string> HdHomeRunChannel::visit(const domain::TerrestrialMultiplex& multiplex)
+std::expected<std::string, application::TunerError> HdHomeRunChannel::visit(const domain::TerrestrialMultiplex& multiplex)
 {
     const auto width = multiplex.bandwidth_hertz();
-    if (multiplex.plp() || (width != 6'000'000 && width != 7'000'000 && width != 8'000'000)) {
-        return std::nullopt;
+    if (multiplex.plp()) {
+        return std::unexpected(application::TunerError::plp_unsupported);
+    }
+    if (width != 6'000'000 && width != 7'000'000 && width != 8'000'000) {
+        return std::unexpected(application::TunerError::failed);
     }
     return automatic(multiplex.frequency());
 }
 
-std::optional<std::string> HdHomeRunChannel::visit(const domain::CableMultiplex& multiplex)
+std::expected<std::string, application::TunerError> HdHomeRunChannel::visit(const domain::CableMultiplex& multiplex)
 {
     return automatic(multiplex.frequency());
 }
 
-std::optional<std::string> HdHomeRunChannel::visit(const domain::SatelliteMultiplex&)
+std::expected<std::string, application::TunerError> HdHomeRunChannel::visit(const domain::SatelliteMultiplex&)
 {
-    return std::nullopt;
+    return std::unexpected(application::TunerError::failed);
 }
 
-std::optional<std::string> HdHomeRunChannel::visit(const domain::AtscMultiplex& multiplex)
+std::expected<std::string, application::TunerError> HdHomeRunChannel::visit(const domain::AtscMultiplex& multiplex)
 {
     return automatic(multiplex.frequency());
 }

@@ -25,8 +25,9 @@
   ],
   "signal": [
     { "name": "one closed tuner", "tuners": [ { "open": false } ], "body": "[{\"tuner\":0,\"open\":false}]" },
-    { "name": "locked with a strength the driver labels and no ratio", "tuners": [ { "open": true, "locked": true, "strength": { "value": 55, "unit": "millidecibel" }, "noiseRatio": null } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":true,\"strength\":{\"value\":55,\"unit\":\"millidecibel\"},\"noiseRatio\":null}]" },
-    { "name": "two tuners, one unlocked with a ratio in percent", "tuners": [ { "open": true, "locked": false, "strength": null, "noiseRatio": { "value": 12, "unit": "percent" } }, { "open": false } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":false,\"strength\":null,\"noiseRatio\":{\"value\":12,\"unit\":\"percent\"}},{\"tuner\":1,\"open\":false}]" }
+    { "name": "locked with a strength and missing quality and ratio", "tuners": [ { "open": true, "locked": true, "strength": { "value": 55, "unit": "millidecibel" }, "noiseRatio": null, "quality": null } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":true,\"strength\":{\"value\":55,\"unit\":\"millidecibel\"},\"noiseRatio\":null,\"quality\":null}]" },
+    { "name": "two tuners with a measured noise ratio and no quality", "tuners": [ { "open": true, "locked": false, "strength": null, "noiseRatio": { "value": 12000, "unit": "millidecibel" }, "quality": null }, { "open": false } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":false,\"strength\":null,\"noiseRatio\":{\"value\":12000,\"unit\":\"millidecibel\"},\"quality\":null},{\"tuner\":1,\"open\":false}]" },
+    { "name": "quality without a noise ratio", "tuners": [ { "open": true, "locked": true, "strength": null, "noiseRatio": null, "quality": { "value": 65, "unit": "percent" } } ], "body": "[{\"tuner\":0,\"open\":true,\"locked\":true,\"strength\":null,\"noiseRatio\":null,\"quality\":{\"value\":65,\"unit\":\"percent\"}}]" }
   ],
   "devices": [
     { "name": "identified USB tuner", "devices": [ { "name": "USB receiver", "detail": "", "systems": ["DVB-T"], "vendorId": "2040", "productId": "0265" } ], "body": "[{\"name\":\"USB receiver\",\"detail\":\"\",\"systems\":[\"DVB-T\"],\"vendorId\":\"2040\",\"productId\":\"0265\"}]" },

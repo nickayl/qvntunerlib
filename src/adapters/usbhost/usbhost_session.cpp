@@ -231,7 +231,7 @@ private:
         if (mux.frequency().hertz() > 1'002'000'000 || !std::ranges::contains(widths, mux.bandwidth_hertz())) {
             return std::nullopt;
         }
-        Json request{{"command", "tune"}, {"delivery_system", mux.plp() ? "DVBT2" : "DVBT"},
+        Json request{{"command", "tune"}, {"delivery_system", mux.generation() == domain::TerrestrialGeneration::second ? "DVBT2" : "DVBT"},
             {"frequency_hz", mux.frequency().hertz()}, {"bandwidth_hz", mux.bandwidth_hertz()}};
         if (const auto plp = mux.plp()) {
             request["plp"] = plp->value();

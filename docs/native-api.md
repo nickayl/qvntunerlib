@@ -10,7 +10,7 @@ Served by `NativeApiFrontend`; every path starts with `/api/v1`. JSON is UTF-8; 
 | `GET /guide.xml` | XMLTV; channel ids are the line-up numbers | |
 | `GET /scan` | `{"running","asked","total","services","outcome","resumedFrom","issues"}; resumedFrom is null or a group count; issues are [{"frequency","delivery","plp","code"}]`; outcome `none`, `completed`, `interrupted`, `nothing_found` | |
 | `POST /scan` | 202 with the status above | 401 `token.invalid`, 403 `scan.disabled`, 409 `scan.already_running` or `tuner.busy` |
-| `GET /signal` | `[{"tuner","open":false}]` or `{"tuner","open":true,"locked","strength","noiseRatio"}`; a measure is `{"value","unit"}` with unit `counter`, `percent` or `millidecibel`, or `null` | |
+| `GET /signal` | `[{"tuner","open":false}]` or `{"tuner","open":true,"locked","strength","noiseRatio","quality"}`; a measure is `{"value","unit"}` with unit `counter`, `percent` or `millidecibel`, or `null`; quality is a percent measure distinct from the noise ratio | |
 | `GET /signal` with `Accept: text/event-stream` | the same document as one `data:` event a second | |
 | `POST /recordings/leases` with `{"channel":<number>}` | 201 `{"lease":"<id>","channel":<number>,"tuner":<index>}` | 400 `recording.invalid`, 404 `channel.unknown`, 409 `tuner.busy`, 401 `token.invalid`, 403 `recording.disabled`, 503 `tuner.failed` |
 | `GET /recordings/leases` | 200 array of lease descriptors | 401 `token.invalid`, 403 `recording.disabled` |

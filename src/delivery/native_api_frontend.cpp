@@ -201,8 +201,8 @@ std::string NativeApiFrontend::signal_document() const
             document += ',';
         }
         const auto reading = signal_.read(tuner);
-        document += reading ? std::format(R"({{"tuner":{},"open":true,"locked":{},"strength":{},"noiseRatio":{}}})", tuner,
-                                  reading->locked, measure(reading->strength), measure(reading->noise_ratio))
+        document += reading ? std::format(R"({{"tuner":{},"open":true,"locked":{},"strength":{},"noiseRatio":{},"quality":{}}})", tuner,
+                                  reading->locked, measure(reading->strength), measure(reading->noise_ratio), measure(reading->quality))
                             : std::format(R"({{"tuner":{},"open":false}})", tuner);
     }
     document += ']';

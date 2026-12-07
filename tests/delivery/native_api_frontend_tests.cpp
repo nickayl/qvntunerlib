@@ -197,8 +197,8 @@ TEST_CASE("The signal names each tuner, closed or with what its driver states", 
     CHECK(closed->body == R"([{"tuner":0,"open":false},{"tuner":1,"open":false}])");
     REQUIRE(open);
     CHECK(open->body
-        == R"([{"tuner":0,"open":true,"locked":false,"strength":null,"noiseRatio":{"value":9,"unit":"counter"}},)"
-           R"({"tuner":1,"open":true,"locked":true,"strength":{"value":74,"unit":"percent"},"noiseRatio":{"value":-1500,"unit":"millidecibel"}}])");
+        == R"([{"tuner":0,"open":true,"locked":false,"strength":null,"noiseRatio":{"value":9,"unit":"counter"},"quality":null},)"
+           R"({"tuner":1,"open":true,"locked":true,"strength":{"value":74,"unit":"percent"},"noiseRatio":{"value":-1500,"unit":"millidecibel"},"quality":null}])");
     REQUIRE(cleared);
     CHECK(cleared->body.starts_with(R"([{"tuner":0,"open":false},{"tuner":1,"open":true)"));
 }
